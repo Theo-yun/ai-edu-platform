@@ -1,4 +1,4 @@
-"""CI 完成自动触发判分：Webhook → 平台后台线程 → 判分服务 → 幂等落库。"""
+"""CI 完成自动触发判分：Webhook → 持久任务队列 → 判分服务 → 幂等落库。"""
 
 from __future__ import annotations
 
@@ -17,10 +17,16 @@ from packages.ai_edu.auto_assess import (
     GraderUnavailable,
     build_assessment_id,
     call_grader,
+    claim_next_job,
+    enqueue_assessment,
     parse_workflow_completion,
+    process_next_job,
+    recover_stale_jobs,
     run_assessment,
+    schedule_assessment,
 )
 from packages.ai_edu.config import get_settings
+from packages.ai_edu.events import utc_now
 from packages.ai_edu.grading import UNDETERMINED
 from packages.ai_edu.server import create_server
 
@@ -228,6 +234,108 @@ def test_call_grader_unreachable_raises_unavailable():
     sock.close()
     with pytest.raises(GraderUnavailable):
         call_grader(f"http://127.0.0.1:{port}", "token", {"repo": "a/b", "ref": "c"}, timeout=2)
+
+
+def test_schedule_persists_idempotent_job(db, monkeypatch):
+    monkeypatch.setenv("GRADER_SERVICE_URL", "http://grader.internal:8081")
+    settings = get_settings()
+    payload = workflow_run_payload(sha="abcdef1234567890")
+    body = json.dumps(payload).encode("utf-8")
+    headers = {"X-Gitea-Event": "workflow_run"}
+
+    assert schedule_assessment(db, settings, headers, body) is True
+    assert schedule_assessment(db, settings, headers, body) is True
+    rows = db.query("SELECT * FROM assessment_jobs")
+    assert len(rows) == 1
+    assert rows[0]["assessment_id"] == "ci-class-2301-project-a-abcdef123456"
+    assert rows[0]["status"] == "pending" and rows[0]["attempts"] == 0
+    assert json.loads(rows[0]["payload"])["repo"] == "class-2301/project-a"
+
+
+def test_queue_retries_transient_failure_then_succeeds(db, monkeypatch):
+    monkeypatch.setenv("GRADER_SERVICE_URL", "http://grader.internal:8081")
+    monkeypatch.setenv("ASSESSMENT_MAX_ATTEMPTS", "3")
+    settings = get_settings()
+    enqueue_assessment(db, settings, completion())
+    calls = 0
+
+    def client(url, token, payload, timeout):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise GraderUnavailable("temporary connection reset")
+        return {
+            "verdict": "PASS",
+            "env_ok": True,
+            "env_reason": "",
+            "runs": [{"status": "passed", "exit_code": 0}, {"status": "passed", "exit_code": 0}],
+        }
+
+    assert process_next_job(db, settings, client=client) == "retrying"
+    job = db.query_one("SELECT status, attempts, last_error, available_at FROM assessment_jobs")
+    assert job["status"] == "pending" and job["attempts"] == 1
+    assert "GraderUnavailable" in job["last_error"]
+    db.execute("UPDATE assessment_jobs SET available_at = ?", [utc_now()])
+
+    assert process_next_job(db, settings, client=client) == "done"
+    assert calls == 2
+    job = db.query_one("SELECT status, attempts, last_error FROM assessment_jobs")
+    assert job["status"] == "done" and job["attempts"] == 2 and job["last_error"] is None
+    result = db.query_one("SELECT verdict FROM grade_results WHERE assessment_id = ?", ["ci-class-2301-project-a-abcdef123456"])
+    assert result["verdict"] == "PASS"
+
+
+def test_queue_exhaustion_records_undetermined(db, monkeypatch):
+    monkeypatch.setenv("GRADER_SERVICE_URL", "http://grader.internal:8081")
+    monkeypatch.setenv("ASSESSMENT_MAX_ATTEMPTS", "2")
+    settings = get_settings()
+    completion_data = completion()
+    enqueue_assessment(db, settings, completion_data)
+
+    def broken(url, token, payload, timeout):
+        raise GraderUnavailable("offline")
+
+    assert process_next_job(db, settings, client=broken) == "retrying"
+    db.execute("UPDATE assessment_jobs SET available_at = ?", [utc_now()])
+    assert process_next_job(db, settings, client=broken) == "undetermined"
+
+    assessment_id = build_assessment_id(completion_data)
+    job = db.query_one("SELECT status, attempts, last_error FROM assessment_jobs WHERE assessment_id = ?", [assessment_id])
+    assert job["status"] == "done" and job["attempts"] == 2 and "offline" in job["last_error"]
+    result = db.query_one("SELECT verdict, detail FROM grade_results WHERE assessment_id = ?", [assessment_id])
+    assert result["verdict"] == UNDETERMINED
+    assert "after 2 attempts" in result["detail"]
+    audit_row = db.query_one("SELECT COUNT(*) AS n FROM audit_log WHERE action = 'assessment.auto'")
+    assert audit_row["n"] == 1
+
+
+def test_stale_running_job_is_recovered(db, monkeypatch):
+    monkeypatch.setenv("GRADER_SERVICE_URL", "http://grader.internal:8081")
+    settings = get_settings()
+    enqueue_assessment(db, settings, completion())
+    claimed = claim_next_job(db)
+    assert claimed and claimed["status"] == "running" and claimed["attempts"] == 1
+    assert claim_next_job(db) is None
+    db.execute("UPDATE assessment_jobs SET locked_at = ?", ["2000-01-01T00:00:00.000Z"])
+    assert recover_stale_jobs(db, settings.assessment_lease_s) == 1
+    recovered = db.query_one("SELECT status, attempts, locked_at, last_error FROM assessment_jobs")
+    assert recovered["status"] == "pending" and recovered["attempts"] == 1 and recovered["locked_at"] is None
+    assert recovered["last_error"] == "worker lease expired"
+
+
+def test_corrupt_job_payload_is_dead_lettered(db, monkeypatch):
+    monkeypatch.setenv("GRADER_SERVICE_URL", "http://grader.internal:8081")
+    settings = get_settings()
+    now = utc_now()
+    db.execute(
+        "INSERT INTO assessment_jobs "
+        "(assessment_id, payload, status, attempts, max_attempts, available_at, created_at, updated_at) "
+        "VALUES (?, ?, 'pending', 0, 3, ?, ?, ?)",
+        ["broken-job", "{not-json", now, now, now],
+    )
+    assert process_next_job(db, settings) == "failed"
+    job = db.query_one("SELECT status, last_error FROM assessment_jobs WHERE assessment_id = 'broken-job'")
+    assert job["status"] == "failed" and "invalid payload" in job["last_error"]
 
 
 class _FakeGraderHandler(BaseHTTPRequestHandler):

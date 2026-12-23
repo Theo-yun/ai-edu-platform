@@ -11,8 +11,13 @@ services:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
+      # 新部署：首次初始化数据卷时创建独立的 Gitea 库与账号；旧 .env 未设置时保持同库兼容
+      GITEA_DB_NAME: ${GITEA_DB_NAME:-}
+      GITEA_DB_USER: ${GITEA_DB_USER:-}
+      GITEA_DB_PASSWORD: ${GITEA_DB_PASSWORD:-}
     volumes:
       - pg_data:/var/lib/postgresql/data
+      - ./postgres/init-gitea-db.sh:/docker-entrypoint-initdb.d/10-init-gitea-db.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -34,9 +39,9 @@ services:
       USER_GID: "1000"
       GITEA__database__DB_TYPE: postgres
       GITEA__database__HOST: postgres:5432
-      GITEA__database__NAME: ${POSTGRES_DB}
-      GITEA__database__USER: ${POSTGRES_USER}
-      GITEA__database__PASSWD: ${POSTGRES_PASSWORD}
+      GITEA__database__NAME: ${GITEA_DB_NAME:-${POSTGRES_DB}}
+      GITEA__database__USER: ${GITEA_DB_USER:-${POSTGRES_USER}}
+      GITEA__database__PASSWD: ${GITEA_DB_PASSWORD:-${POSTGRES_PASSWORD}}
       GITEA__server__DOMAIN: ${GITEA_DOMAIN}
       GITEA__server__ROOT_URL: ${GITEA_ROOT_URL}
       GITEA__server__SSH_DOMAIN: ${GITEA_DOMAIN}

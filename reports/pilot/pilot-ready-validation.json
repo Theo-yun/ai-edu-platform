@@ -1,0 +1,58 @@
+{
+  "generated_at": "2026-12-23T08:00:29Z",
+  "scope": "真实试点上线前的工程加固验证，不含真实学生数据",
+  "automated": {
+    "pytest": {"passed": 82, "failed": 0},
+    "ruff": "passed",
+    "compileall": "passed",
+    "raw_yaml_files": 14,
+    "shell_syntax": "passed"
+  },
+  "database_isolation": {
+    "test": "一次性 PostgreSQL 16.3 空数据卷执行 init-gitea-db.sh",
+    "databases_and_owners": ["ai_edu|ai_edu", "gitea|gitea"],
+    "isolated_login": "gitea|gitea",
+    "legacy_fallback": "旧 .env 未设置 GITEA_DB_* 时 docker compose config 通过，Gitea 保持共享库模式"
+  },
+  "durable_queue": {
+    "temporary_postgres_database": "ai_edu_queue_test（验证后已删除）",
+    "backend": "postgres",
+    "scenario": "fake grader 第一次抛出 GraderUnavailable，第二次返回 PASS",
+    "job_final": {"status": "done", "attempts": 2, "last_error": null},
+    "grade_final": "PASS",
+    "client_calls": 2
+  },
+  "live_persistent_worker": {
+    "repo": "stu230107/project-b",
+    "commit": "4ae54a395fd849a722f907579646e29f91e05a34",
+    "assessment_id": "ci-stu230107-project-b-4ae54a395fd8",
+    "verdict": "PASS",
+    "job": {"status": "done", "attempts": 1, "last_error": null},
+    "runs_ms": [577, 563]
+  },
+  "pilot_export": {
+    "coverage": "WSL 演示 PostgreSQL；仅用于验证格式和假名化，不是真实试点数据",
+    "rows": {
+      "participants.csv": 55,
+      "repositories.csv": 10,
+      "signals.csv": 36,
+      "assessments.csv": 9,
+      "exams.csv": 36392,
+      "identity_skips.csv": 34
+    },
+    "privacy_checks": [
+      "姓名、邮箱、账号、学号、提交正文、考试答案、原始仓库名、原始测评ID均未导出",
+      "不同盐生成不同假名",
+      "in_roster=false 可区分未入组历史压测学号",
+      "manifest 记录每个 CSV 的行数、大小和 SHA-256"
+    ]
+  },
+  "deployment_resilience": {
+    "change": "Nginx 使用 Docker DNS resolver 动态解析上游",
+    "test": "强制重建 ai-edu 后不手工 reload Nginx，等待健康与 DNS TTL 后访问 https://localhost/healthz",
+    "http_status": 200,
+    "container_health": "healthy",
+    "container_down_rule_fix": "按容器名取 max(container_last_seen)，旧容器 ID 不再造成已替换实例误报"
+  },
+  "demo_check": {"passed": 37, "failed": 0}
+}

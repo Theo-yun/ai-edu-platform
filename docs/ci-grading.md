@@ -7,7 +7,7 @@
   ├─ lint / test / build_test 作业（ruff、pytest+覆盖率、wheel 制品、clang-format、make coverage、C++ 制品）
   └─ report-ci-result 作业（if: always()）→ HMAC 签名上报 workflow_run 到平台 /webhooks/gitea
         → 平台验签、事件入库、派生 build_test 信号
-        → 平台后台线程 POST 判分服务 /grade（GRADER_SERVICE_URL，X-Grader-Token）
+        → 平台写入 assessment_jobs 持久任务 → worker POST 判分服务 /grade（GRADER_SERVICE_URL，X-Grader-Token）
               → 判分服务按 repo/ref 从 Gitea API 下载 tar.gz 归档，安全解包
               → 自动识别语言（Python → pytest；C++ → make test）
               → 一次性容器沙箱中重复运行两次（Docker Engine API，无网络/限资源/只读）
@@ -131,14 +131,18 @@ gcovr 行覆盖率门槛 70%）→ 打包 `test_calculator` 与 `coverage.xml` �
 `packages/ai_edu/auto_assess.py`，在 `server.py::handle_gitea_webhook` 验签并落事件/信号成功后调用：
 
 1. 仅当配置 `GRADER_SERVICE_URL` 且事件为 `X-Gitea-Event: workflow_run`、`action=completed`、`status=completed`、
-   `repo`/`head_sha` 合法时触发；后台守护线程执行，不阻塞 Webhook 的 202 响应。
+   `repo`/`head_sha` 合法时触发；Webhook 只幂等写入 `assessment_jobs`，不阻塞 202 响应。
 2. `assessment_id = ci-<owner>-<repo>-<sha 前 12 位>`；已存在则直接返回（同一提交重复投递不会重复判分/重复入库）。
 3. 账号按 `head_commit.author.email` 优先查 `identities` 实名映射；提交作者缺失时才使用 `sender.email`。
    提交作者未映射、或操作者与作者映射到不同学生时记 `account=null`，不猜测、不误归属。
 4. 调用 `POST {GRADER_SERVICE_URL}/grade`（请求头 `X-Grader-Token`；HTTP 超时 = `2×assessment_timeout_s + 45s`）。
 5. 结果交给 `record_assessment()`：平台用响应中的 `runs/env_ok/env_reason` 再跑一遍 `judge()` 后幂等写入 `grade_results`，
    同时 `ASSESSMENT_VERDICTS{verdict}` 指标自增，并写审计日志 `assessment.auto`（`actor=system`）。
-6. 判分服务不可达/超时/返回非法 JSON → 落 `UNDETERMINED`（`environment_fault`，`manual_review=true`），不记失败。
+6. 判分服务瞬时不可达/超时/返回非法 JSON → 任务回到 `pending` 并按指数退避重试（默认最多 3 次）；
+   worker 重启后会回收超过 `ASSESSMENT_LEASE_S` 的 `running` 任务。重试耗尽才落
+   `UNDETERMINED`（`environment_fault`，`manual_review=true`），不记失败。正常返回的 flaky 结论直接转人工，不自动重试。
+7. 指标 `ai_edu_assessment_jobs{status}` 暴露 pending/running/done/failed 数量，
+   `ai_edu_assessment_job_oldest_age_seconds` 暴露待处理积压年龄，`ai_edu_assessment_job_events_total{event}` 记录队列事件。
 
 ## 5. 判定规则（铁律：判不了 ≠ 判错）
 
@@ -189,6 +193,10 @@ consistency=100.0% (5/5)
 | --- | --- |
 | `GRADER_SERVICE_URL` | 平台调用判分服务的内网地址，默认 `http://grader:8081` |
 | `GRADER_SERVICE_TOKEN` | 平台与判分服务共享令牌（`X-Grader-Token`）；留空则不校验，仅限 backend 内网 |
+| `ASSESSMENT_MAX_ATTEMPTS` | 单个持久测评任务最大尝试次数，默认 3 |
+| `ASSESSMENT_RETRY_BACKOFF_S` | 瞬时失败首次退避秒数，默认 5，之后按 2 倍增长 |
+| `ASSESSMENT_LEASE_S` | running 任务租约，超时后其他 worker 可回收，默认 600 秒 |
+| `ASSESSMENT_WORKER_ENABLED` | 当前 AI_EDU 实例是否启动内嵌数据库轮询 worker，默认 true |
 | `GRADER_WORK_ROOT` | 判分工作目录，**宿主机绝对路径**，且以相同路径挂载进 grader 容器（`DockerRunner` 传给宿主 docker daemon 的绑定路径才有效），如 `/home/edu/ai-edu-platform/deploy/compose/data/grader-work` |
 | `GITEA_TOKEN` | 判分服务读取仓库归档的服务令牌（Gitea 个人访问令牌，scope `read:repository`；公开仓库可为空但仍建议配置） |
 

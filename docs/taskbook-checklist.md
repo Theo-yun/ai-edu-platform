@@ -6,13 +6,13 @@
 
 状态说明：✅ 已完成并有代码/实测证据；🟡 已有实现或演练，但存在必须如实说明的边界；⏳ 为论文、视频、真实长期运营等非代码交付。
 
-**当前结论：工程功能、核心指标和实验证据已达到毕业设计可交付状态。剩余主要是论文、演示视频、现场答辩准备，以及只能由真实长期运行或校内硬件环境产生的外部证据，不再建议增加功能。**
+**当前结论：工程功能、核心指标和实验证据已达到毕业设计可交付状态，并已补齐真实试点所需的持久测评队列、分库初始化和假名化导出工具。剩余主要是论文、演示视频、现场答辩准备，以及只能由真实长期运行或校内硬件环境产生的外部证据。**
 
 ## 1. 设计任务逐项核对
 
 | # | 任务书要求 | 当前证据 | 状态与边界 |
 | --- | --- | --- | --- |
-| 1.1 | Gitea + PostgreSQL | Compose、k3s 清单；WSL 全栈运行，Gitea `/api/healthz` 正常 | ✅ |
+| 1.1 | Gitea + PostgreSQL | Compose、k3s 清单；WSL 全栈运行；新部署默认创建独立 Gitea 库/账号，旧卷自动兼容共享模式 | ✅ |
 | 1.2 | 按项目建组织 | `scripts/bootstrap_gitea.py` 创建 `class-2301` 及模板仓库 | ✅ |
 | 1.3 | Python/C++ 模板：目录、pre-commit、单测、CI | `ci_templates/{python,cpp}`；Python wheel 与 C++ 可执行文件/覆盖率报告已在真实 Actions 上传为制品 | ✅ 实证：`reports/pilot/ci-artifacts-final.json` |
 | 1.4 | 账号与学号实名绑定 | `identities`、门户 `users`、Gitea 账号统一实名；55 条演示实名身份 | ✅ 规模为仿真试点数据 |
@@ -20,7 +20,7 @@
 | 1.6 | 映射不到时跳过并留痕 | `signals.py` 实名精确映射；未映射或身份冲突写入 `identity_skips`，不猜测 | ✅ |
 | 2.1 | Gitea Actions CPU Runner（GPU 选做） | act_runner 0.2.11，试点仓库与模板流水线实跑成功 | ✅ GPU 明确属于选做，不实施 |
 | 2.2 | CI：规范、单测、覆盖率、构建产物 | Python：ruff、pytest+cov、wheel 上传；C++：clang-format、gcovr 行覆盖率、二进制与报告上传 | ✅ 模板 run 68/69 实跑成功 |
-| 2.3 | 自动测评：沙箱、超时、资源限制、确定性判分 | `DockerRunner`/`EngineRunner`；Gitea 归档→判分服务→两次隔离运行→幂等入库；已真实 push 全流程验证 | ✅ |
+| 2.3 | 自动测评：沙箱、超时、资源限制、确定性判分 | `DockerRunner`/`EngineRunner`；Gitea 归档→判分服务→两次隔离运行→幂等入库；任务写入 `assessment_jobs` 持久队列，worker 可恢复、指数退避重试并暴露积压指标 | ✅ |
 | 2.4 | 环境故障、超时、flaky 判“未判定” | `judge()` 强制至少两次且比较全部运行；local/Docker/Engine 自测均 5/5；支持 `infra_error` 与 `flaky_once` 注入 | ✅ 证据：`reports/generated/grader-selftest-{local,docker,engine}.json` |
 | 3.1 | 适配器改为 Gitea API + Webhook | `packages/adapters/gitea.py` 支持 HMAC 验签、push/CI 上报、REST API 回补 | ✅ |
 | 3.2 | 产出 `code_commit`、`build_test` | `packages/ai_edu/signals.py`；事件到信号、重复投递幂等均有单测与全栈实证 | ✅ |
@@ -34,7 +34,7 @@
 | 5.1 | Prometheus + Grafana 监控主机/容器/接口 | node-exporter、cAdvisor、HTTP 延迟/错误指标及 Grafana 大盘均已实测 | ✅ |
 | 5.2 | Loki 集中日志 | Loki + Promtail + Grafana 日志面板 | ✅ |
 | 5.3 | 告警推送到企业微信、钉钉或邮件 | Alertmanager → alert-relay → 钉钉；服务宕机/恢复、磁盘、证书告警均有实推记录 | ✅ 三选一即可，不需要全通道实现 |
-| 5.4 | 数据库每日自动备份并异地保存 | systemd timer 每日备份、sha256、`rclone` 到 OneDrive、保留和失败告警 | ✅ 生产需复核云同步任务与凭据权限 |
+| 5.4 | 数据库每日自动备份并异地保存 | systemd timer 每日备份、sha256、`rclone` 到 OneDrive、保留和失败告警；配置 `GITEA_DATABASE_URL` 后同时备份独立 Gitea 库 | ✅ 生产需复核云同步任务与凭据权限 |
 | 5.5 | 每月恢复演练并记录用时 | 本地恢复 2 次、异地副本恢复 1 次；RTO 7s/7s/9s，RPO 7s/8s/87s | ✅ 已满足“实测≥2次”；长期按月执行属于运营纪律 |
 | 5.6 | k6 在线考试压测并对照容量方案 | 200 VU：P95 24.82ms、错误率 0%、吞吐 77.76 req/s；保留首轮失败与整改过程 | ✅ 实测环境高于 4C8G 假设，论文须写明测试硬件，不可冒称 4C8G |
 | 6.1 | 等保二级技术自查与整改证据 | R1–R8 台账、截图、扫描与补偿说明齐全 | ✅ 作为技术自查材料；R8 为平台限制说明和补偿控制，不等于取得等保测评结论 |
@@ -97,7 +97,17 @@
 - 在 WSL 上模拟 vTPM/Secure Boot 或伪造学期可用率；
 - 没有真实 4C8G 硬件时继续微调程序；只需论文准确披露硬件条件。
 
-## 6. 最终验收命令
+## 6. 真实试点就绪能力
+
+| 能力 | 实现 | 验证 |
+| --- | --- | --- |
+| 测评任务重启恢复 | `assessment_jobs` 持久表、租约回收、条件 UPDATE 抢占、最多 3 次指数退避 | SQLite 自动化测试 + 真实 PostgreSQL 临时库重试成功 |
+| 数据库职责隔离 | 空数据卷自动创建 Gitea 独立库/角色；旧 `.env` 保持兼容 | 一次性 PostgreSQL 数据卷实测 `gitea|gitea` 可独立登录 |
+| 双库备份 | `GITEA_DATABASE_URL` 存在时同时导出、校验、异地复制 | Shell 语法检查；生产上线前需按实际库执行一次恢复演练 |
+| 真实数据假名化导出 | `scripts/export_pilot_dataset.py` 输出 6 类 CSV + SHA-256 manifest | 单测验证不含姓名/邮箱/仓库名/提交正文/答案；真实 PostgreSQL 演示库导出成功 |
+| 合规与操作流程 | `docs/pilot-data-guide.md` 覆盖授权、上线闸门、周快照、指标口径和撤销/销毁 | 文档清单 |
+
+## 7. 最终验收命令
 
 ```bash
 python -m pip install -r requirements-dev.txt

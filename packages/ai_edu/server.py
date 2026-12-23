@@ -71,7 +71,7 @@ from .authz import (
     permissions_for,
     require_any,
 )
-from .auto_assess import schedule_assessment
+from .auto_assess import AssessmentWorker, schedule_assessment
 from .config import get_settings
 from .db import Database
 from .metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY
@@ -198,6 +198,12 @@ class AppServer(ThreadingHTTPServer):
         self.db = db
         self.adapter_factory = adapter_factory
         self.started_at = time.time()
+        self.assessment_worker: AssessmentWorker | None = None
+
+    def server_close(self) -> None:
+        if self.assessment_worker is not None:
+            self.assessment_worker.stop()
+        super().server_close()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -509,10 +515,10 @@ class Handler(BaseHTTPRequestHandler):
         body = self._read_body()
         headers = {k: v for k, v in self.headers.items()}
         code, payload = self._adapter().handle_webhook(headers, body)
-        self._json(code, payload)
         if code == 202 and payload.get("status") == "accepted":
-            # CI 完成事件异步触发沙箱自动测评；未配置 GRADER_SERVICE_URL 时为空操作
+            # 先持久化任务再确认 Webhook；落任务失败时让 Gitea 重试投递。
             schedule_assessment(self.db, get_settings(), headers, body)
+        self._json(code, payload)
         return code
 
     # -- 认证端点 -----------------------------------------------------------
@@ -860,11 +866,15 @@ def create_server(
     settings = get_settings()
     database = db or Database(settings.db_url)
     database.init_schema()
-    return AppServer(
+    server = AppServer(
         (host or settings.host, port if port is not None else settings.port),
         database,
         adapter_factory=adapter_factory,
     )
+    if settings.assessment_worker_enabled and settings.grader_service_url:
+        server.assessment_worker = AssessmentWorker(database, settings)
+        server.assessment_worker.start()
+    return server
 
 
 def main() -> int:

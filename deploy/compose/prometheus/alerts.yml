@@ -91,7 +91,7 @@ groups:
 
       - alert: ContainerDown
         expr: |
-          time() - container_last_seen{name=~".*ai-edu-(ai-edu|nginx|postgres).*"} > 120
+          time() - max by (name) (container_last_seen{name=~".*ai-edu-(ai-edu|nginx|postgres).*"}) > 120
         for: 2m
         labels:
           severity: critical

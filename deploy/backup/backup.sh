@@ -28,6 +28,7 @@ mkdir -p "$BACKUP_DIR" "$METRICS_DIR"
 
 STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
 FILE="$BACKUP_DIR/ai_edu_${STAMP}.dump"
+GITEA_FILE=""
 START_TS=$(date +%s)
 
 echo "[backup] $(date -u +%FT%TZ) start dump -> $FILE"
@@ -38,15 +39,41 @@ pg_restore --list "$FILE" > /dev/null
 sha256sum "$FILE" > "${FILE}.sha256"
 CHECKSUM="$(cut -d' ' -f1 "${FILE}.sha256")"
 
+# 独立 Gitea 数据库（新部署启用分库时设置 GITEA_DATABASE_URL；旧同库部署留空即可）
+GITEA_SIZE_BYTES=0
+if [[ -n "${GITEA_DATABASE_URL:-}" ]]; then
+  gitea_proto="${GITEA_DATABASE_URL#*://}"
+  gitea_creds="${gitea_proto%%@*}"
+  gitea_hostpart="${gitea_proto#*@}"
+  gitea_host="${gitea_hostpart%%[:/]*}"
+  gitea_rest="${gitea_hostpart#*:}"
+  gitea_port="${gitea_rest%%/*}"
+  gitea_name="${gitea_rest#*/}"
+  gitea_user="${gitea_creds%%:*}"
+  gitea_password="${gitea_creds#*:}"
+  GITEA_FILE="$BACKUP_DIR/gitea_${STAMP}.dump"
+  echo "[backup] dump isolated Gitea database -> $GITEA_FILE"
+  env PGHOST="$gitea_host" PGPORT="$gitea_port" PGDATABASE="$gitea_name" PGUSER="$gitea_user" \
+    PGPASSWORD="$gitea_password" pg_dump -Fc --no-owner --no-privileges -f "$GITEA_FILE"
+  pg_restore --list "$GITEA_FILE" > /dev/null
+  sha256sum "$GITEA_FILE" > "${GITEA_FILE}.sha256"
+  GITEA_SIZE_BYTES=$(wc -c < "$GITEA_FILE")
+fi
+
 # 异地保存一份（rclone 远端，例如 BACKUP_RCLONE_REMOTE=oss:ai-edu-backups）
 if [[ -n "${BACKUP_RCLONE_REMOTE:-}" ]]; then
   echo "[backup] copying to offsite remote ${BACKUP_RCLONE_REMOTE}"
   rclone copy "$FILE" "${BACKUP_RCLONE_REMOTE}/ai-edu/backups/"
   rclone copy "${FILE}.sha256" "${BACKUP_RCLONE_REMOTE}/ai-edu/backups/"
+  if [[ -n "$GITEA_FILE" ]]; then
+    rclone copy "$GITEA_FILE" "${BACKUP_RCLONE_REMOTE}/ai-edu/backups/"
+    rclone copy "${GITEA_FILE}.sha256" "${BACKUP_RCLONE_REMOTE}/ai-edu/backups/"
+  fi
 fi
 
 # 保留策略
 find "$BACKUP_DIR" -maxdepth 1 -name 'ai_edu_*.dump*' -mtime +"$RETAIN_DAYS" -delete
+find "$BACKUP_DIR" -maxdepth 1 -name 'gitea_*.dump*' -mtime +"$RETAIN_DAYS" -delete
 
 END_TS=$(date +%s)
 DURATION=$((END_TS - START_TS))
@@ -64,9 +91,10 @@ backup_duration_seconds ${DURATION}
 # HELP backup_size_bytes 最新备份文件大小
 # TYPE backup_size_bytes gauge
 backup_size_bytes ${SIZE_BYTES}
+backup_gitea_size_bytes ${GITEA_SIZE_BYTES}
 EOF
 mv "$TMP_METRIC" "${METRICS_DIR}/ai-edu-backup.prom"
 # mktemp 默认 600，node-exporter 以 nobody 运行需可读，否则 textfile 采集报 permission denied
 chmod 644 "${METRICS_DIR}/ai-edu-backup.prom"
 
-echo "[backup] ok file=$FILE sha256=$CHECKSUM size=${SIZE_BYTES}B duration=${DURATION}s"
+echo "[backup] ok file=$FILE sha256=$CHECKSUM size=${SIZE_BYTES}B gitea_size=${GITEA_SIZE_BYTES}B duration=${DURATION}s"

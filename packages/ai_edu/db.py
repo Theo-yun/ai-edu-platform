@@ -69,6 +69,20 @@ SQLITE_DDL = [
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS assessment_jobs (
+        assessment_id TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending',
+        attempts INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 3,
+        available_at TEXT NOT NULL,
+        locked_at TEXT,
+        last_error TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS exam_questions (
         question_id TEXT PRIMARY KEY,
         exam_id TEXT NOT NULL,
@@ -148,6 +162,17 @@ SQLITE_DDL = [
         detail TEXT
     )
     """,
+]
+
+COMMON_INDEXES = [
+    "CREATE INDEX IF NOT EXISTS idx_events_type_occurred ON events(event_type, occurred_at)",
+    "CREATE INDEX IF NOT EXISTS idx_events_actor_email ON events(actor_email)",
+    "CREATE INDEX IF NOT EXISTS idx_signals_account_occurred ON signals(account, occurred_at)",
+    "CREATE INDEX IF NOT EXISTS idx_signals_type_occurred ON signals(signal_type, occurred_at)",
+    "CREATE INDEX IF NOT EXISTS idx_identity_skips_event ON identity_skips(event_id)",
+    "CREATE INDEX IF NOT EXISTS idx_grade_results_account_created ON grade_results(account, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_exam_submissions_exam_student ON exam_submissions(exam_id, student_no)",
+    "CREATE INDEX IF NOT EXISTS idx_assessment_jobs_claim ON assessment_jobs(status, available_at, created_at)",
 ]
 
 POSTGRES_DDL = [
@@ -279,6 +304,8 @@ class Database:
         ddl = (POSTGRES_DDL + POSTGRES_AUDIT_GUARDS) if is_postgres else (SQLITE_DDL + SQLITE_AUDIT_GUARDS)
         with self.connect() as conn:
             for stmt in ddl:
+                conn.execute(stmt)
+            for stmt in COMMON_INDEXES:
                 conn.execute(stmt)
 
     # -- 便捷方法 -----------------------------------------------------------

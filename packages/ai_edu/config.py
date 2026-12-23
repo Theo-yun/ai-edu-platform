@@ -39,6 +39,11 @@ class Settings:
     gitea_oauth_redirect_uri: str
     login_max_failures: int
     login_lock_seconds: int
+    assessment_max_attempts: int
+    assessment_retry_backoff_s: float
+    assessment_lease_s: int
+    assessment_worker_poll_s: float
+    assessment_worker_enabled: bool
 
 
 def get_settings() -> Settings:
@@ -63,4 +68,9 @@ def get_settings() -> Settings:
         gitea_oauth_redirect_uri=_env("GITEA_OAUTH_REDIRECT_URI"),
         login_max_failures=max(2, int(_env("AI_EDU_LOGIN_MAX_FAILURES", "5"))),
         login_lock_seconds=max(30, int(_env("AI_EDU_LOGIN_LOCK_SECONDS", "600"))),
+        assessment_max_attempts=max(1, int(_env("ASSESSMENT_MAX_ATTEMPTS", "3"))),
+        assessment_retry_backoff_s=max(0.1, float(_env("ASSESSMENT_RETRY_BACKOFF_S", "5"))),
+        assessment_lease_s=max(30, int(_env("ASSESSMENT_LEASE_S", "600"))),
+        assessment_worker_poll_s=max(0.05, float(_env("ASSESSMENT_WORKER_POLL_S", "0.5"))),
+        assessment_worker_enabled=_flag("ASSESSMENT_WORKER_ENABLED", True),
     )

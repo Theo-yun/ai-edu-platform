@@ -59,7 +59,8 @@ Gitea 1.22.3 无原生 `workflow_run` Webhook 事件，故由 CI 流水线末尾
 
 ### 3.3 自动测评
 
-CI 收尾作业以 `workflow_run` 负载上报（见 3.2）→ 平台验签落库后，在后台线程调用内网判分服务
+CI 收尾作业以 `workflow_run` 负载上报（见 3.2）→ 平台验签落库后，把任务幂等写入 `assessment_jobs`，
+由可恢复 worker 调用内网判分服务
 （`grader`，仅 `backend` 网络可达，不暴露到门户入口）的 `POST /grade`：
 判分服务按 `repo/ref` 从 Gitea API 拉取归档、安全解包、自动识别语言（Python pytest / C++ make test），
 经纯标准库 Docker Engine API 在一次性容器沙箱中（`--network none`、256m/1 CPU/pids 64、只读根与非 root、
@@ -70,7 +71,8 @@ CI 收尾作业以 `workflow_run` 负载上报（见 3.2）→ 平台验签落�
 - 环境故障 / 超时 / 两次不一致（flaky）/ 失败签名不一致 → `UNDETERMINED`（转人工，不计失败）
 
 结论由平台 `record_assessment()` 按 `assessment_id = ci-<owner>-<repo>-<sha12>` 幂等写入 `grade_results`；
-判分服务不可达/超时/异常时同样落 `UNDETERMINED`（`environment_fault`）。详见 `docs/ci-grading.md`。
+瞬时不可达会按指数退避重试，worker 重启后可回收超出租约的 `running` 任务；重试耗尽仍不可达时落
+`UNDETERMINED`（`environment_fault`），正常返回的 flaky 结论不会自动重试。详见 `docs/ci-grading.md`。
 
 ### 3.4 重放与迁移
 

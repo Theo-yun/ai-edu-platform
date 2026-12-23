@@ -161,6 +161,15 @@ SIGNALS_INSERTED = REGISTRY.counter(
 ASSESSMENT_VERDICTS = REGISTRY.counter(
     "ai_edu_assessments_total", "自动测评结论计数", ("verdict",)
 )
+ASSESSMENT_JOB_EVENTS = REGISTRY.counter(
+    "ai_edu_assessment_job_events_total", "自动测评任务队列事件计数", ("event",)
+)
+ASSESSMENT_QUEUE_DEPTH = REGISTRY.gauge(
+    "ai_edu_assessment_jobs", "自动测评任务队列数量", ("status",)
+)
+ASSESSMENT_QUEUE_OLDEST_AGE = REGISTRY.gauge(
+    "ai_edu_assessment_job_oldest_age_seconds", "最早待处理自动测评任务等待秒数"
+)
 EXAM_SUBMISSIONS = REGISTRY.counter(
     "ai_edu_exam_submissions_total", "在线考试提交次数", ("exam_id",)
 )

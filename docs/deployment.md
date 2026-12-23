@@ -40,6 +40,18 @@ curl -kfsS https://127.0.0.1/vlab/                 # Nginx → optics-vlab
 
 > 容器内 `ai-edu` 的端口未映射到宿主机，只经 Nginx 暴露 HTTPS；`/metrics` 在 Nginx 层直接 403。
 
+### 2.0 数据库隔离（真实试点必须确认）
+
+新版 `.env.example` 默认创建两个独立逻辑库与角色：
+
+- AI_EDU：`POSTGRES_DB=ai_edu`，账号 `POSTGRES_USER=ai_edu`；
+- Gitea：`GITEA_DB_NAME=gitea`，账号 `GITEA_DB_USER=gitea`。
+
+`deploy/compose/postgres/init-gitea-db.sh` 只在 PostgreSQL **首次初始化空数据卷**时执行，自动创建 Gitea 角色与库。
+旧演示环境未设置 `GITEA_DB_*` 时，Compose 自动回退到原共享库模式，不会破坏已有数据。
+
+真实试点建议使用全新数据卷和全新 `.env`，不要复用演示库。升级已有共享库属于数据迁移，应先加密备份，再在维护窗口执行并验证 Gitea 登录、仓库和 Actions。
+
 ### 2.1 初始化 Gitea
 
 ```bash
@@ -91,7 +103,7 @@ docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 
 ```bash
 # 宿主机 crontab -e
-15 2 * * * cd /opt/ai-edu/ai-edu-platform && DATABASE_URL='postgresql://ai_edu:<密码>@127.0.0.1:5432/ai_edu' BACKUP_RCLONE_REMOTE='<rclone远端>:ai-edu-backups' deploy/backup/backup.sh >> /var/log/ai-edu-backup.log 2>&1
+15 2 * * * cd /opt/ai-edu/ai-edu-platform && DATABASE_URL='postgresql://ai_edu:<密码>@127.0.0.1:5432/ai_edu' GITEA_DATABASE_URL='postgresql://gitea:<密码>@127.0.0.1:5432/gitea' BACKUP_RCLONE_REMOTE='<rclone远端>:ai-edu-backups' deploy/backup/backup.sh >> /var/log/ai-edu-backup.log 2>&1
 
 0 3 1 * * cd /opt/ai-edu/ai-edu-platform && DATABASE_URL='postgresql://ai_edu:<密码>@127.0.0.1:5432/ai_edu' BACKUP_DIR=/var/backups/ai-edu deploy/backup/drill.sh >> /var/log/ai-edu-drill.log 2>&1
 ```
@@ -99,7 +111,7 @@ docker compose exec -T postgres psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
 也可改用 systemd timer（与 crontab 二选一）：`deploy/backup/ai-edu-backup.service` 每日 02:15 触发，变量放 `/etc/default/ai-edu-backup`（参考 `ai-edu-backup.env.example`）：
 
 ```bash
-sudo install -m 600 deploy/backup/ai-edu-backup.env.example /etc/default/ai-edu-backup   # 修改 DATABASE_URL / BACKUP_RCLONE_REMOTE
+sudo install -m 600 deploy/backup/ai-edu-backup.env.example /etc/default/ai-edu-backup   # 修改 DATABASE_URL / GITEA_DATABASE_URL / BACKUP_RCLONE_REMOTE
 sudo cp deploy/backup/ai-edu-backup.{service,timer} /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now ai-edu-backup.timer
 systemctl list-timers ai-edu-backup.timer
@@ -113,6 +125,9 @@ docker compose run --rm -v /var/backups/ai-edu:/var/backups/ai-edu -v /var/lib/a
 ```
 
 > 生产建议直接使用宿主机安装的 PostgreSQL 客户端或 `postgres:16` 镜像，并把 `/var/lib/ai-edu-backup` 挂到 node-exporter 的 textfile 目录（compose 已配置 `./data/backup-metrics`）。
+
+启用分库并配置 `GITEA_DATABASE_URL` 后，备份脚本会同时生成 `ai_edu_<时间>.dump` 与 `gitea_<时间>.dump`，分别做
+`pg_restore --list` 与 SHA-256 校验，并一起复制到异地。真实数据还必须启用加密备份，见 `docs/pilot-data-guide.md`。
 
 ## 3. k3s + Helm 部署
 

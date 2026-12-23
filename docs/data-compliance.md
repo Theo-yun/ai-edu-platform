@@ -37,6 +37,26 @@
 5. **数据不出校**：不使用公共 AI/云服务处理真实学生数据；如需调用教学智能体，使用校内或已通过安全评估的服务，并做输入脱敏。
 6. **备份加密**：真实数据备份启用加密（如 `gpg`/`age` 或加密 rclone 远端），密钥与备份分离保管。
 7. **保留期与删除**：明确学期/学年保留期，到期按流程删除或匿名化，保留删除记录。
+8. **导出最小化**：使用 `scripts/export_pilot_dataset.py` 生成分析快照，不直接复制数据库原表；导出以 HMAC 假名替换账号、学号、邮箱、仓库、提交、测评 ID，并排除姓名、提交正文、考试答案和原始运行输出。盐/密钥单独加密保管，不随数据集分发。
+
+### 4.1 生成可进论文的假名化数据
+
+```bash
+install -m 600 /dev/null /secure/pilot-salt.txt
+python3 -c "import secrets; print(secrets.token_urlsafe(32))" > /secure/pilot-salt.txt
+
+python3 scripts/export_pilot_dataset.py \
+  --db "$AI_EDU_DB_URL" \
+  --cohort-id networks-2026-spring \
+  --since 2026-03-01T00:00:00Z \
+  --until 2026-06-30T23:59:59Z \
+  --salt-file /secure/pilot-salt.txt \
+  --out /secure/pilot/derived/networks-2026-spring/20260630
+```
+
+输出包括 `participants.csv`、`repositories.csv`、`signals.csv`、`assessments.csv`、`exams.csv`、
+`identity_skips.csv` 与 `manifest.json`。`in_roster=false` 可用于识别压测随机学号、教师账号或未入组记录，
+计算正式指标时按预先写明的口径排除。`manifest.json` 记录筛选用途起止时间、各文件行数、大小与 SHA-256，可用于复核论文数字来自哪一份快照。
 
 ## 5. 合规自查结论
 

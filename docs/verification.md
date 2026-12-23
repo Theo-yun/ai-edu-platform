@@ -11,11 +11,11 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **74 passed** |
+| 自动化测试 | `python -m pytest` | **82 passed** |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
 | 前端语法 | `node --check` 4 个 JS 文件 | 通过 |
 
-测试覆盖事件追加与幂等、信号派生与重放、适配器验签、三态判分、沙箱参数与故障注入、自动测评身份归属与幂等、HTTP、RBAC、CSRF、审计触发器、OAuth 回调等。
+测试覆盖事件追加与幂等、信号派生与重放、适配器验签、三态判分、沙箱参数与故障注入、自动测评身份归属与幂等、持久队列抢占/重试/租约回收、假名化导出、HTTP、RBAC、CSRF、审计触发器、OAuth 回调等。
 
 ## 2. 自动测评判定一致性
 
@@ -65,10 +65,15 @@
 5. Nginx 为 `/api/actions_pipeline/` 增加 Gitea 路由，修复制品上传被 `/api/` 错转发到 AI_EDU 的部署缺陷。
 6. Gitea 模板仓库已同步最终工作流；本地自签证书环境完成真实 Actions 制品验证后，临时 Runner 调整已恢复。
 7. 最终代码同步并重建 WSL2 演示栈的 AI_EDU/判分镜像：`grader` engine 自测 5/5、自动测评接口返回 `PASS`、`demo_check.sh` **37/37** 通过、Nginx 配置校验通过、Helm 模板与 Kustomize 渲染通过。
+8. 自动测评新增 `assessment_jobs`：Webhook 先持久化再确认；worker 条件抢占、租约回收、指数退避重试和队列指标均已实现。真实 PostgreSQL 临时库验证：首次瞬时失败后任务为 `pending`，重试后 `done`、`attempts=2`、结论 `PASS`。
+9. Compose 新部署支持独立 `gitea` 数据库/角色，旧 `.env` 未设置时自动回退；一次性 PostgreSQL 数据卷已实测成功创建并登录独立 `gitea` 库。
+10. `scripts/export_pilot_dataset.py` 已完成假名化导出与 manifest 校验；自动化测试确认输出不含姓名、邮箱、原仓库名、提交正文与考试答案。真实 PostgreSQL 演示库已成功生成导出快照，`in_roster` 可区分正式名单与历史压测随机学号。
+11. Nginx 改为 Docker DNS 动态解析上游。强制重建 AI_EDU 后未手工 reload，等待健康与 TTL 即恢复 `https://localhost/healthz` 200；`ContainerDown` 告警按容器名取最新 `max(container_last_seen)`，消除旧容器 ID 造成的替换误报。最终 `demo_check.sh` 37/37，证据见 `reports/pilot/pilot-ready-validation.json`。
 
 ## 5. 明确未覆盖或不可外推的边界
 
 - **真实班级长期运营**：当前账号/仓库/提交为仿真试点；没有完整学期的真实运营数据。
+- **真实试点工具已准备但未见真实数据**：分库、队列、备份扩展与导出脚本均已验证；真实班级执行后仍需按 `docs/pilot-data-guide.md` 归档授权与最终样本口径。
 - **学期可用率 ≥99.5%**：短期仪表盘数字只能证明监控有效，不能替代完整学期观测。
 - **校内服务器实际落地**：k3s 演练在 WSL2 单节点完成；校内物理/虚拟机长期运行需现场部署。
 - **核心绝对 0 行 diff**：原始开发没有 Git 历史，无法追溯适配器切换前后 diff；后续自动测评接线确实修改了核心编排。应表述为“Gitea 业务逻辑通过适配器隔离”，不要宣称整分支绝对 0 行。
