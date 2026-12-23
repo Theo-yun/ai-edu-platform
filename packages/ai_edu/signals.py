@@ -151,29 +151,84 @@ def materialize(db: Database) -> tuple[int, int]:
     events = db.query("SELECT * FROM events ORDER BY seq")
     identities = load_identities(db)
     signals, skips = derive(events, identities)
+    signal_rows = [
+        (
+            s["signal_id"],
+            s["signal_type"],
+            s["account"],
+            s["repo"],
+            s["occurred_at"],
+            s["source_event_id"],
+            s["payload"],
+        )
+        for s in signals
+    ]
+    skip_rows = [
+        (k["skip_id"], k["event_id"], k["email"], k["reason"], k["created_at"])
+        for k in skips
+    ]
     with db.connect() as conn:
         conn.execute("DELETE FROM signals")
         conn.execute("DELETE FROM identity_skips")
-        for s in signals:
-            conn.execute(
+        if signal_rows:
+            conn.executemany(
                 "INSERT INTO signals (signal_id, signal_type, account, repo, occurred_at, source_event_id, payload) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (
-                    s["signal_id"],
-                    s["signal_type"],
-                    s["account"],
-                    s["repo"],
-                    s["occurred_at"],
-                    s["source_event_id"],
-                    s["payload"],
-                ),
+                signal_rows,
             )
-        for k in skips:
-            conn.execute(
+        if skip_rows:
+            conn.executemany(
                 "INSERT INTO identity_skips (skip_id, event_id, email, reason, created_at) VALUES (?, ?, ?, ?, ?)",
-                (k["skip_id"], k["event_id"], k["email"], k["reason"], k["created_at"]),
+                skip_rows,
             )
     return len(signals), len(skips)
+
+
+def materialize_events(db: Database, event_ids: Iterable[str]) -> tuple[int, int]:
+    """实时增量物化指定事件；已有派生行保持不动，未完成写入可由重复投递自愈。"""
+    ids = list(dict.fromkeys(str(event_id) for event_id in event_ids if event_id))
+    if not ids:
+        return 0, 0
+    placeholders = ", ".join("?" for _ in ids)
+    events = db.query(f"SELECT * FROM events WHERE event_id IN ({placeholders}) ORDER BY seq", ids)
+    if not events:
+        return 0, 0
+    identities = load_identities(db)
+    signals, skips = derive(events, identities)
+    signal_rows = [
+        (
+            s["signal_id"],
+            s["signal_type"],
+            s["account"],
+            s["repo"],
+            s["occurred_at"],
+            s["source_event_id"],
+            s["payload"],
+        )
+        for s in signals
+    ]
+    skip_rows = [
+        (k["skip_id"], k["event_id"], k["email"], k["reason"], k["created_at"])
+        for k in skips
+    ]
+    inserted_signals = 0
+    inserted_skips = 0
+    with db.connect() as conn:
+        if signal_rows:
+            cur = conn.executemany(
+                "INSERT INTO signals (signal_id, signal_type, account, repo, occurred_at, source_event_id, payload) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (signal_id) DO NOTHING",
+                signal_rows,
+            )
+            inserted_signals = max(0, int(cur.rowcount or 0))
+        if skip_rows:
+            cur = conn.executemany(
+                "INSERT INTO identity_skips (skip_id, event_id, email, reason, created_at) "
+                "VALUES (?, ?, ?, ?, ?) ON CONFLICT (skip_id) DO NOTHING",
+                skip_rows,
+            )
+            inserted_skips = max(0, int(cur.rowcount or 0))
+    return inserted_signals, inserted_skips
 
 
 def signal_digest(db: Database) -> dict[str, Any]:

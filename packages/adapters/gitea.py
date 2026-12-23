@@ -27,7 +27,7 @@ from packages.ai_edu.events import (
     ingest_events,
 )
 from packages.ai_edu.metrics import LAST_INGEST, SIGNALS_INSERTED, WEBHOOK_EVENTS
-from packages.ai_edu.signals import materialize
+from packages.ai_edu.signals import materialize_events
 
 SOURCE = "gitea"
 MAX_BODY_BYTES = 2 * 1024 * 1024
@@ -186,8 +186,8 @@ class GiteaAdapter:
             WEBHOOK_EVENTS.inc(result="ignored")
             return 202, {"status": "ignored", "event": gitea_event}
         result = ingest_events(self.db, events)
-        if result.inserted:
-            materialize(self.db)
+        # 重复投递也尝试增量物化：若上次事件已入库但派生写入中断，可在此自愈。
+        materialize_events(self.db, (event.event_id or "" for event in events))
         self._after_ingest(result)
         WEBHOOK_EVENTS.inc(result="accepted")
         return 202, {
@@ -256,8 +256,7 @@ class GiteaAdapter:
                 )
             )
         result = ingest_events(self.db, events)
-        if result.inserted:
-            materialize(self.db)
+        materialize_events(self.db, (event.event_id or "" for event in events))
         self._after_ingest(result)
         return result
 

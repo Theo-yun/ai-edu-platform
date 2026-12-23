@@ -1,7 +1,7 @@
 """事件幂等、实名映射跳过、信号派生。"""
 
 from packages.ai_edu.events import EVENT_CI_COMPLETED, EVENT_COMMIT_PUSHED, Event, ingest_events
-from packages.ai_edu.signals import materialize, signal_digest
+from packages.ai_edu.signals import materialize, materialize_events, signal_digest
 
 
 def test_duplicate_delivery_inserts_once(db):
@@ -94,3 +94,47 @@ def test_ci_signal_skips_conflicting_actor_and_author(db):
     ingest_events(db, events[:1])
     assert materialize(db) == (0, 1)
     assert db.query_one("SELECT reason FROM identity_skips")["reason"] == "identity_conflict"
+
+
+def test_incremental_materialize_is_idempotent_and_does_not_rebuild_existing_rows(db):
+    # 模拟上次事件写入成功但派生结果未生成，重复投递仍可补齐。
+    event = Event(
+        EVENT_CI_COMPLETED,
+        "gitea",
+        "2026-04-01T08:05:00Z",
+        {
+            "repo": "class-2301/project-a",
+            "run_id": 77,
+            "conclusion": "success",
+            "actor_email": "",
+            "commit_author_email": "alice@stu.edu.cn",
+        },
+        source_ref="r:run:77",
+    )
+    ingest_events(db, [event])
+    event.finalize()
+    assert materialize_events(db, [event.event_id]) == (1, 0)
+    assert materialize_events(db, [event.event_id]) == (0, 0)
+    assert db.query_one("SELECT COUNT(*) AS n FROM signals WHERE signal_id = ?", ["build_test:class-2301/project-a:77"])["n"] == 1
+
+    # 增量物化不能像全量重建那样删除缓存之外的历史行。
+    db.execute(
+        "INSERT INTO signals (signal_id, signal_type, account, repo, occurred_at, source_event_id, payload) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ["sentinel", "code_commit", "alice", "r", "2026-04-01T00:00:00Z", "evt-sentinel", "{}"],
+    )
+    another = Event(
+        EVENT_COMMIT_PUSHED,
+        "gitea",
+        "2026-04-02T08:00:00Z",
+        {
+            "repo": "class-2301/project-a",
+            "branch": "main",
+            "commits": [{"sha": "c-new", "author_email": "alice@stu.edu.cn", "timestamp": "2026-04-02T08:00:00Z"}],
+        },
+        source_ref="r:push:c-new",
+    )
+    ingest_events(db, [another])
+    another.finalize()
+    assert materialize_events(db, [another.event_id])[0] == 1
+    assert db.query_one("SELECT COUNT(*) AS n FROM signals WHERE signal_id = 'sentinel'")["n"] == 1
