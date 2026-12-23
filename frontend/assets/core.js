@@ -48,6 +48,13 @@
 
   A.fmtNum = (n) => Number(n || 0).toLocaleString('zh-CN');
 
+  A.csvCell = (value) => {
+    let text = String(value ?? '');
+    // 防止 Excel/WPS 把外部文本当公式执行（CSV formula injection）
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+
   A.fmtDuration = (seconds) => {
     const s = Math.max(0, Math.floor(Number(seconds) || 0));
     const d = Math.floor(s / 86400);
@@ -123,6 +130,7 @@
       return data;
     } catch (err) {
       if (err && err.name === 'AbortError') throw new Error('网络超时，请稍后重试');
+      if (err instanceof TypeError) throw new Error('无法连接服务，请检查网络后重试');
       throw err;
     } finally {
       clearTimeout(timer);
@@ -256,8 +264,7 @@
 
   A.authMe = async () => {
     try {
-      const res = await fetch('/api/v1/auth/me', { credentials: 'same-origin', headers: { Accept: 'application/json' } });
-      const data = await res.json();
+      const data = await A.api('/api/v1/auth/me', { skipAuthHandler: true });
       if (data && data.authenticated) A.setSession(data);
       else {
         A.clearSession();
@@ -270,7 +277,7 @@
       }
       return data;
     } catch (e) {
-      return { authenticated: false };
+      return { authenticated: false, service_error: true, error: e && e.message ? e.message : '服务暂时不可用' };
     }
   };
 
@@ -281,6 +288,24 @@
   };
 
   A.giteaUrl = (repo, suffix = '') => '/' + String(repo || '').split('/').map(encodeURIComponent).join('/') + suffix;
+
+  // ---------- 考试草稿隔离 ----------
+  A.examDraftKey = (examId, user = A.state.user || {}) => {
+    const owner = String(user.username || user.account || user.student_no || 'anonymous');
+    return `ai_edu_exam_draft_v2_${encodeURIComponent(String(examId || 'default'))}_${encodeURIComponent(owner)}`;
+  };
+
+  A.clearExamDrafts = (user = A.state.user || {}) => {
+    try {
+      const ownerSuffix = `_${encodeURIComponent(String(user.username || user.account || user.student_no || 'anonymous'))}`;
+      const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index)).filter(Boolean);
+      keys.forEach((key) => {
+        // 旧版未绑定用户的草稿也在主动退出时清理，避免共享电脑残留答案。
+        if (key.startsWith('ai_edu_exam_draft_v2_') && key.endsWith(ownerSuffix)) localStorage.removeItem(key);
+        if (key.startsWith('ai_edu_exam_draft_') && !key.startsWith('ai_edu_exam_draft_v2_')) localStorage.removeItem(key);
+      });
+    } catch (e) { /* localStorage 不可用时忽略 */ }
+  };
 
   // ---------- 图标 ----------
   const svg = (body) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -393,6 +418,7 @@
     if (!host) return;
     const el = document.createElement('div');
     el.className = `toast toast-${type}`;
+    el.setAttribute('role', type === 'error' ? 'alert' : 'status');
     el.innerHTML = `${A.icon(type === 'error' ? 'alert' : type === 'info' ? 'info' : 'check')}<span>${A.esc(message)}</span>`;
     host.appendChild(el);
     requestAnimationFrame(() => el.classList.add('show'));
@@ -404,6 +430,41 @@
 
   // ---------- 抽屉（详情） ----------
   let lastFocused = null;
+  let focusSeq = 0;
+  const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+  function trapFocus(event, host) {
+    if (event.key !== 'Tab') return;
+    const panel = host && host.querySelector('[role="dialog"]');
+    if (!panel) return;
+    const items = Array.from(panel.querySelectorAll(FOCUSABLE)).filter((el) => !el.hidden && el.offsetParent !== null);
+    if (!items.length) {
+      event.preventDefault();
+      panel.focus();
+      return;
+    }
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  }
+
+  function labelDialog(panel, opts = {}) {
+    const heading = panel.querySelector('h3');
+    if (heading) {
+      focusSeq += 1;
+      heading.id = opts.labelledBy || `dialog-title-${focusSeq}`;
+      panel.setAttribute('aria-labelledby', heading.id);
+    } else {
+      panel.setAttribute('aria-label', opts.ariaLabel || '对话框');
+    }
+  }
+
   A.drawer = {
     open({ eyebrow = '详情', title = '', metaHtml = '', bodyHtml = '', raw } = {}) {
       const host = document.getElementById('drawer-root');
@@ -413,7 +474,7 @@
       const rawBlock = '';
       host.innerHTML = `
         <div class="drawer-backdrop" data-drawer-close></div>
-        <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="${A.esc(title)}">
+        <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="${A.esc(title)}" tabindex="-1">
           <header class="drawer-head">
             <div>
               <div class="drawer-eyebrow">${A.esc(eyebrow)}</div>
@@ -428,6 +489,7 @@
           </div>
         </aside>`;
       host.querySelectorAll('[data-drawer-close]').forEach((el) => el.addEventListener('click', () => A.drawer.close()));
+      host.onkeydown = (event) => trapFocus(event, host);
       const copyBtn = host.querySelector('#drawer-copy');
       if (copyBtn) {
         copyBtn.addEventListener('click', async () => {
@@ -438,18 +500,21 @@
       }
       requestAnimationFrame(() => host.classList.add('open'));
       document.body.classList.add('no-scroll');
+      const panel = host.querySelector('.drawer-panel');
+      if (panel) panel.focus({ preventScroll: true });
     },
     close() {
       const host = document.getElementById('drawer-root');
       if (!host || !host.innerHTML) return;
       host.classList.remove('open');
+      host.onkeydown = null;
       const panel = host.querySelector('.drawer-panel');
       if (panel) panel.classList.add('leaving');
       setTimeout(() => {
         if (!host.classList.contains('open')) {
           host.innerHTML = '';
-          document.body.classList.remove('no-scroll');
-          if (lastFocused && typeof lastFocused.focus === 'function') lastFocused.focus();
+          if (!A.modal.isOpen()) document.body.classList.remove('no-scroll');
+          if (lastFocused && lastFocused.isConnected && typeof lastFocused.focus === 'function') lastFocused.focus();
         }
       }, 180);
     },
@@ -461,23 +526,37 @@
 
   // ---------- 通用弹层与确认框 ----------
   let modalOnClose = null;
+  let modalLastFocused = null;
   A.modal = {
     open(html, opts = {}) {
       const host = document.getElementById('modal-root');
       if (!host) return;
+      if (!A.modal.isOpen()) modalLastFocused = document.activeElement;
       modalOnClose = opts.onClose || null;
-      host.innerHTML = `<div class="modal-backdrop" data-modal-close></div><div class="modal-panel ${opts.className || ''}" role="dialog" aria-modal="true">${html}</div>`;
+      host.innerHTML = `<div class="modal-backdrop" data-modal-close></div><div class="modal-panel ${opts.className || ''}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+      const panel = host.querySelector('.modal-panel');
+      labelDialog(panel, opts);
+      host.onkeydown = (event) => trapFocus(event, host);
       host.querySelectorAll('[data-modal-close]').forEach((el) => el.addEventListener('click', () => A.modal.close()));
       document.body.classList.add('no-scroll');
+      const autoFocus = panel.querySelector('[autofocus]');
+      const first = panel.querySelector(FOCUSABLE);
+      const target = autoFocus || first || panel;
+      if (target) target.focus({ preventScroll: true });
     },
     close() {
       const host = document.getElementById('modal-root');
       if (!host || !host.innerHTML) return;
       host.innerHTML = '';
-      document.body.classList.remove('no-scroll');
+      host.onkeydown = null;
+      if (!A.drawer.isOpen()) document.body.classList.remove('no-scroll');
       const cb = modalOnClose;
       modalOnClose = null;
       if (cb) cb();
+      if (modalLastFocused && modalLastFocused.isConnected && typeof modalLastFocused.focus === 'function') {
+        modalLastFocused.focus({ preventScroll: true });
+      }
+      modalLastFocused = null;
     },
     isOpen: () => {
       const host = document.getElementById('modal-root');

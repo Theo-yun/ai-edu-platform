@@ -54,5 +54,19 @@
     "container_health": "healthy",
     "container_down_rule_fix": "按容器名取 max(container_last_seen)，旧容器 ID 不再造成已替换实例误报"
   },
-  "demo_check": {"passed": 37, "failed": 0}
+  "demo_check": {"passed": 37, "failed": 0},
+  "frontend_ux": {
+    "node_core_test": "passed: per-user exam draft isolation, legacy draft cleanup, CSV formula neutralization, network error translation",
+    "headless_chrome": {
+      "admin_login": true,
+      "ops_live_queue_visible": true,
+      "stale_static_metrics_removed": true,
+      "unreachable_9090_9093_links": 0,
+      "modal_title_linked": true,
+      "modal_focus_trapped_10_tabs": true,
+      "modal_closed_by_escape": true,
+      "exam_draft_key": "ai_edu_exam_draft_v2_midterm-2026_admin",
+      "javascript_exceptions": 0
+    }
+  }
 }

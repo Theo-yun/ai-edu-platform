@@ -12,6 +12,7 @@
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
 | 自动化测试 | `python -m pytest` | **82 passed** |
+| 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
 | 前端语法 | `node --check` 4 个 JS 文件 | 通过 |
 
@@ -69,6 +70,7 @@
 9. Compose 新部署支持独立 `gitea` 数据库/角色，旧 `.env` 未设置时自动回退；一次性 PostgreSQL 数据卷已实测成功创建并登录独立 `gitea` 库。
 10. `scripts/export_pilot_dataset.py` 已完成假名化导出与 manifest 校验；自动化测试确认输出不含姓名、邮箱、原仓库名、提交正文与考试答案。真实 PostgreSQL 演示库已成功生成导出快照，`in_roster` 可区分正式名单与历史压测随机学号。
 11. Nginx 改为 Docker DNS 动态解析上游。强制重建 AI_EDU 后未手工 reload，等待健康与 TTL 即恢复 `https://localhost/healthz` 200；`ContainerDown` 告警按容器名取最新 `max(container_last_seen)`，消除旧容器 ID 造成的替换误报。最终 `demo_check.sh` 37/37，证据见 `reports/pilot/pilot-ready-validation.json`。
+12. 前端真实使用加固：考试草稿键按 `examId + username` 隔离并在主动退出时清理；CSV 单元格对 `= + - @ Tab CR` 开头内容加前缀，防公式注入；运营页移除写死的过期实测数字和不可达的 9090/9093 链接，改为实时显示 `assessment_jobs` 队列；通用弹窗/抽屉增加标题关联、Tab 焦点陷阱与关闭后焦点恢复；网络故障不再被误判成未登录；刷新按钮按真实结果提示成功/失败。Node 核心回归和无头 Chrome 实测通过，浏览器控制台无 JS 异常。
 
 ## 5. 明确未覆盖或不可外推的边界
 

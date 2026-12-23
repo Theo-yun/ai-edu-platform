@@ -208,7 +208,7 @@
                 <a class="btn btn-glass" href="#/audit">${icon('fileText')} 操作日志</a>
                 <a class="btn btn-glass" href="#/ops">${icon('server')} 系统状态</a>
               </div>
-              <span class="hero-note">最近更新 ${esc(A.fmtTime(new Date().toISOString()))}</span>
+              <span class="hero-note">页面快照 · 最近更新 ${esc(A.fmtTime(new Date().toISOString()))}</span>
             </div>
           </section>
           <section class="kpi-grid cols-6">${kpis.map(kpiHtml).join('')}</section>
@@ -346,7 +346,7 @@
               <a class="btn btn-white btn-primary-hero" href="#/signals">查看学习记录 ${icon('arrowRight')}</a>
               <a class="btn btn-glass" href="/" target="_blank" rel="noopener">${icon('git')} 打开代码托管</a>
             </div>
-            <span class="hero-note">数据实时更新 · 最近更新 ${esc(A.fmtTime(new Date().toISOString()))}</span>
+            <span class="hero-note">页面快照 · 最近更新 ${esc(A.fmtTime(new Date().toISOString()))}</span>
           </div>
         </section>
 
@@ -699,13 +699,8 @@
     A.drawer.open({ eyebrow: '学习记录', title: sig.signal_id, metaHtml: meta, bodyHtml: actions + summary });
   }
 
-  function csvCell(value) {
-    const text = String(value ?? '');
-    return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-  }
-
   function downloadCsv(filename, header, rows) {
-    const content = '\uFEFF' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+    const content = '\uFEFF' + [header, ...rows].map((r) => r.map(A.csvCell).join(',')).join('\r\n');
     const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
@@ -1539,7 +1534,7 @@
   // ============================================================
   views.exam = {
     async render(root, ctx) {
-      const examId = 'midterm-2026';
+      const examId = ctx.params.exam || 'midterm-2026';
       const data = await A.api(`/api/v1/exams/${examId}/questions`);
       if (ctx.stale()) return;
       const questions = data.questions || [];
@@ -1547,10 +1542,20 @@
       const viewer = A.state.user || {};
       const isStudent = viewer.role === 'student';
       const boundStudentNo = isStudent ? String(viewer.student_no || '') : '';
-      const draftKey = `ai_edu_exam_draft_${examId}`;
+      const draftKey = A.examDraftKey(examId, viewer);
+      const legacyDraftKey = `ai_edu_exam_draft_${examId}`;
       let draft = { student_no: '', answers: {} };
       try {
-        const raw = localStorage.getItem(draftKey);
+        let raw = localStorage.getItem(draftKey);
+        if (!raw) {
+          // 仅当旧草稿的学号与当前登录学生绑定学号完全一致时迁移，绝不跨用户加载。
+          const legacyRaw = localStorage.getItem(legacyDraftKey);
+          if (legacyRaw) {
+            const legacy = JSON.parse(legacyRaw);
+            if (isStudent && boundStudentNo && legacy && String(legacy.student_no || '') === boundStudentNo) raw = legacyRaw;
+            localStorage.removeItem(legacyDraftKey);
+          }
+        }
         if (raw) {
           const parsed = JSON.parse(raw);
           if (parsed && typeof parsed === 'object') draft = { student_no: parsed.student_no || '', answers: parsed.answers || {} };
@@ -1572,7 +1577,7 @@
           <div class="exam-main">
             <section class="card">
               ${cardHead({
-                title: '期中测验',
+                title: '在线测验',
                 desc: `共 ${questions.length} 题 · 满分 ${maxScore} 分 · 提交后即时查看成绩`,
                 iconName: 'exam',
                 right: `<span class="timer-chip">${icon('clock')}<span id="exam-timer">00:00</span></span>`,
@@ -1850,25 +1855,24 @@
         { name: '实验服务', p: vlabP, detail: vlabP.ok ? '运行正常' : vlabP.error || '检查失败', ico: 'zap' },
       ];
 
-      const host = location.hostname || 'localhost';
-      const proto = location.protocol;
       const links = [
         { title: '代码托管平台', desc: '代码仓库与提交记录', url: '/', ico: 'git' },
         { title: '监控图表', desc: '查看平台运行情况图表', url: '/monitor/', ico: 'activity' },
-        { title: '告警监测', desc: '查看系统告警信息', url: `http://${host}:9090/alerts`, ico: 'search' },
-        { title: '告警通知记录', desc: '查看告警通知与处理记录', url: `http://${host}:9093`, ico: 'alert' },
         { title: '实验服务', desc: '实验环境服务状态', url: '/vlab/', ico: 'zap' },
       ];
-
-      const metrics = [
-        ['备份恢复耗时', '7 秒 / 7 秒', '目标 ≤ 30 分钟 · 已演练 2 次'],
-        ['备份数据延迟', '7~8 秒', '目标 ≤ 24 小时'],
-        ['版本更新耗时', '12.37 秒', '129 次健康检查 0 失败'],
-        ['回退版本耗时', '15.32 秒', '156 次健康检查 0 失败'],
-        ['200 人同时访问响应时间（95%）', '24.82 毫秒', '目标 ≤ 500 毫秒'],
-        ['并发访问错误率', '0.00%', '目标 < 0.1%'],
-        ['测评结果一致率', '100%', '本机 5/5 · 容器 4/4'],
-        ['自动检查排队时间（95%）', '37.3 秒', '目标 ≤ 120 秒'],
+      const queue = (ops && ops.assessment_queue) || {};
+      const queueMetrics = [
+        ['等待处理', A.fmtNum(queue.pending || 0), '持久队列 pending'],
+        ['正在运行', A.fmtNum(queue.running || 0), 'worker 正在判分'],
+        ['已完成', A.fmtNum(queue.done || 0), '结论已幂等落库'],
+        ['失败死信', A.fmtNum(queue.failed || 0), '任务载荷异常'],
+        [
+          '最早待处理等待',
+          queue.oldest_pending_seconds === null || queue.oldest_pending_seconds === undefined
+            ? '—'
+            : A.fmtSeconds(queue.oldest_pending_seconds),
+          '瞬时故障会指数退避重试',
+        ],
       ];
 
       const eventBars = ops && (ops.event_types || []).length
@@ -1941,10 +1945,11 @@
         </section>
 
         <section class="card">
-          ${cardHead({ title: '运行实测摘要', desc: '平台运行实测结果（2026-12-18）', iconName: 'shield' })}
+          ${cardHead({ title: '测评任务队列', desc: '来自 assessment_jobs 的当前状态，实时反映自动测评排队与执行情况', iconName: 'shield' })}
           <div class="metric-grid">
-            ${metrics.map(([label, value, hint]) => `<div class="metric-card"><span class="metric-label">${esc(label)}</span><strong class="metric-value">${esc(value)}</strong><span class="metric-hint">${esc(hint)}</span></div>`).join('')}
+            ${queueMetrics.map(([label, value, hint]) => `<div class="metric-card"><span class="metric-label">${esc(label)}</span><strong class="metric-value">${esc(value)}</strong><span class="metric-hint">${esc(hint)}</span></div>`).join('')}
           </div>
+          <p class="hint-small">Prometheus 与 Alertmanager 端口仅绑定服务器回环地址，告警规则与历史数据请由管理员在服务器本机或经受保护的管理通道查看，不再提供不安全的 HTTP 直连链接。</p>
         </section>`;
 
       root.querySelector('#ops-refresh').addEventListener('click', () => A.reload({ preserveScroll: true }));

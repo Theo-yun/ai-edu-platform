@@ -21,6 +21,7 @@ install:
 check:
 	$(PYTHON) -m compileall -q packages tests scripts services
 	$(PYTHON) -m ruff check packages tests scripts services
+	@if command -v node >/dev/null 2>&1; then node tests/frontend_core_test.js; else echo "node not found; skipped frontend core test"; fi
 
 test:
 	$(PYTHON) -m pytest

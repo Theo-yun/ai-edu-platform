@@ -62,7 +62,7 @@
     box.className = `auth-error ${tone === 'info' ? 'is-info' : ''}`;
   }
 
-  function showAuth({ message = '' } = {}) {
+  function showAuth({ message = '', tone = message ? 'info' : 'error' } = {}) {
     const screen = document.getElementById('auth-screen');
     const app = document.getElementById('app');
     if (!screen || !app) return;
@@ -86,7 +86,7 @@
         ? (cfg.password_policy ? `口令策略：${cfg.password_policy}` : '')
         : '账号密码登录已关闭，请使用统一身份认证登录。';
     }
-    authError(message, message ? 'info' : 'error');
+    authError(message, tone);
     setTimeout(() => {
       const target = localEnabled ? document.getElementById('auth-username') : giteaBtn;
       if (target && typeof target.focus === 'function') target.focus();
@@ -152,6 +152,7 @@
     try {
       await A.api('/api/v1/auth/logout', { method: 'POST', skipAuthHandler: true });
     } catch (e) { /* 会话已失效时仍继续清理本地状态 */ }
+    A.clearExamDrafts(user);
     A.clearSession();
     closeSidebar();
     if (A.drawer.isOpen()) A.drawer.close();
@@ -262,9 +263,23 @@
     });
   }
 
-  function closeSidebar() {
+  function openSidebar() {
+    document.getElementById('sidebar').classList.add('open');
+    document.getElementById('sidebar-scrim').classList.add('show');
+    const btn = document.getElementById('menu-btn');
+    if (btn) btn.setAttribute('aria-expanded', 'true');
+    const first = document.querySelector('#nav .nav-item');
+    if (first) first.focus({ preventScroll: true });
+  }
+
+  function closeSidebar({ restoreFocus = false } = {}) {
     document.getElementById('sidebar').classList.remove('open');
     document.getElementById('sidebar-scrim').classList.remove('show');
+    const btn = document.getElementById('menu-btn');
+    if (btn) {
+      btn.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) btn.focus({ preventScroll: true });
+    }
   }
 
   // ---------- 顶栏标题 / 面包屑 ----------
@@ -380,7 +395,7 @@
   }
 
   async function renderRoute({ preserveScroll = false } = {}) {
-    if (!A.state.user) return;
+    if (!A.state.user) return false;
     const { id: rawId, rest, params } = A.parseRoute();
     let id = ROUTES[rawId] ? rawId : 'overview';
     if (!ROUTES[rawId] || !routeAllowed(ROUTES[rawId])) {
@@ -398,11 +413,16 @@
     const view = document.getElementById('view');
     const scrollY = window.scrollY;
     renderHeader(id, meta, rest);
-    document.querySelectorAll('.nav-item').forEach((el) => el.classList.toggle('active', el.dataset.route === id));
+    document.querySelectorAll('.nav-item').forEach((el) => {
+      const active = el.dataset.route === id;
+      el.classList.toggle('active', active);
+      if (active) el.setAttribute('aria-current', 'page');
+      else el.removeAttribute('aria-current');
+    });
     const updated = document.getElementById('updated-at');
     if (meta.permission && !A.can(meta.permission)) {
       renderNoAccess(view, meta, updated);
-      return;
+      return false;
     }
     if (updated) updated.textContent = '加载中…';
     view.innerHTML = A.skeleton(id === 'repo' || id === 'account' ? 2 : 3);
@@ -417,20 +437,22 @@
       const cleanup = await A.views[id].render(view, ctx);
       if (ctx.stale()) {
         if (typeof cleanup === 'function') cleanup();
-        return;
+        return false;
       }
       if (typeof cleanup === 'function') activeCleanup = cleanup;
       if (updated) updated.textContent = nowLabel();
       if (preserveScroll) window.scrollTo(0, scrollY);
+      return true;
     } catch (err) {
-      if (ctx.stale()) return;
-      if (err && err.status === 401) return;
+      if (ctx.stale()) return false;
+      if (err && err.status === 401) return false;
       console.error(err);
       const forbidden = err && err.status === 403;
       view.innerHTML = `<div class="card"><div class="error-box"><strong>${forbidden ? '无权访问：' : '页面加载失败：'}</strong>${esc(err && err.message ? err.message : String(err))}</div><div class="error-actions"><button class="btn btn-primary" id="retry-btn" type="button">重新加载</button><a class="btn btn-ghost" href="#/overview">返回总览</a></div></div>`;
       const retry = view.querySelector('#retry-btn');
       if (retry) retry.addEventListener('click', () => renderRoute());
       if (updated) updated.textContent = forbidden ? '无权限' : '加载失败';
+      return false;
     }
   }
 
@@ -468,15 +490,13 @@
           run: () => { location.hash = `#/${id}`; },
         }));
       const actions = [
-        { label: '刷新当前页面数据', hint: '重新加载页面内容', ico: 'refresh', kind: '操作', run: () => { A.state.overview = null; renderRoute({ preserveScroll: true }); A.toast('数据已刷新'); } },
+        { label: '刷新当前页面数据', hint: '重新加载页面内容', ico: 'refresh', kind: '操作', run: async () => { A.state.overview = null; const ok = await renderRoute({ preserveScroll: true }); A.toast(ok ? '数据已刷新' : '刷新失败，请检查网络或权限', ok ? 'ok' : 'error'); } },
         { label: A.state.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题', hint: '界面外观', ico: A.state.theme === 'dark' ? 'sun' : 'moon', kind: '操作', run: toggleTheme },
         { label: '打开代码托管', hint: '代码仓库与提交', ico: 'external', kind: '链接', run: () => window.open('/', '_blank', 'noopener') },
       ];
       if (A.state.user && A.state.user.role === 'admin' && A.can('ops.read')) {
         actions.push(
           { label: '打开监控图表', hint: '运行监控大盘', ico: 'external', kind: '链接', run: () => window.open('/monitor/', '_blank', 'noopener') },
-          { label: '查看告警列表', hint: '系统告警', ico: 'external', kind: '链接', run: () => window.open(`http://${location.hostname}:9090/alerts`, '_blank', 'noopener') },
-          { label: '查看告警通知', hint: '告警通知记录', ico: 'external', kind: '链接', run: () => window.open(`http://${location.hostname}:9093`, '_blank', 'noopener') },
         );
       }
       if (A.state.user && A.state.user.auth_source === 'local') {
@@ -535,7 +555,7 @@
           </div>
           <div class="palette-list" id="palette-list"></div>
           <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span>共 <b id="palette-count">0</b> 项</span></div>
-        </div>`, { className: 'modal-palette' });
+        </div>`, { className: 'modal-palette', ariaLabel: '搜索页面或操作' });
       const input = document.getElementById('palette-input');
       this.paint();
       input.addEventListener('input', () => this.filter(input.value));
@@ -581,9 +601,9 @@
       if (refreshBtn.classList.contains('spinning')) return;
       refreshBtn.classList.add('spinning');
       A.state.overview = null;
-      await renderRoute({ preserveScroll: true });
+      const ok = await renderRoute({ preserveScroll: true });
       refreshBtn.classList.remove('spinning');
-      A.toast('数据已刷新');
+      A.toast(ok ? '数据已刷新' : '刷新失败，请检查网络或权限', ok ? 'ok' : 'error');
     });
 
     document.getElementById('auto-btn').addEventListener('click', () => setAutoRefresh(!A.state.autoRefresh));
@@ -592,10 +612,10 @@
     document.getElementById('sidebar-logout').addEventListener('click', doLogout);
     document.getElementById('sidebar-password').addEventListener('click', openPasswordModal);
     document.getElementById('menu-btn').addEventListener('click', () => {
-      document.getElementById('sidebar').classList.toggle('open');
-      document.getElementById('sidebar-scrim').classList.toggle('show');
+      if (document.getElementById('sidebar').classList.contains('open')) closeSidebar();
+      else openSidebar();
     });
-    document.getElementById('sidebar-scrim').addEventListener('click', closeSidebar);
+    document.getElementById('sidebar-scrim').addEventListener('click', () => closeSidebar());
 
     document.addEventListener('keydown', (e) => {
       if (!A.state.user) return;
@@ -607,6 +627,7 @@
       if (e.key === 'Escape') {
         if (A.modal.isOpen()) { A.modal.close(); return; }
         if (A.drawer.isOpen()) { A.drawer.close(); return; }
+        if (document.getElementById('sidebar').classList.contains('open')) { closeSidebar({ restoreFocus: true }); return; }
         return;
       }
       if (e.key === '/' && !isEditing() && !A.modal.isOpen()) {
@@ -638,7 +659,10 @@
     } else {
       const params = new URLSearchParams(location.search);
       const err = params.get('auth_error');
-      showAuth({ message: err ? '统一认证登录未完成，请重试' : '' });
+      const message = me && me.service_error
+        ? `服务暂时不可用：${me.error || '请稍后重试'}`
+        : (err ? '统一认证登录未完成，请重试' : '');
+      showAuth({ message, tone: me && me.service_error ? 'error' : 'info' });
     }
   }
 

@@ -389,6 +389,13 @@ def test_overview_events_repos_and_assessment_list(live):
     assert ops["event_types"] == [{"event_type": "commit.pushed", "count": 1}]
     assert ops["ingest_lag"]["samples"] == 0
     assert ops["uptime_seconds"] is not None
+    assert ops["assessment_queue"] == {
+        "pending": 0,
+        "running": 0,
+        "done": 0,
+        "failed": 0,
+        "oldest_pending_seconds": None,
+    }
     # 模拟一次实时入库事件（occurred_at 与 ingested_at 对齐）后应有 1 个延迟样本
     db.execute("UPDATE events SET occurred_at = ingested_at")
     code, text = _request(base + "/api/v1/ops", headers=admin)

@@ -113,7 +113,7 @@
     <main class="main">
       <header class="topbar">
         <div class="topbar-left">
-          <button class="icon-btn only-mobile" id="menu-btn" type="button" aria-label="打开导航">
+          <button class="icon-btn only-mobile" id="menu-btn" type="button" aria-label="打开导航" aria-controls="sidebar" aria-expanded="false">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
           </button>
           <a class="icon-btn back-btn" id="back-btn" href="#/overview" aria-label="返回上一级" title="返回上一级" hidden>
@@ -139,14 +139,14 @@
       <section id="view" class="view" aria-live="polite"></section>
       <footer class="footer">
         <span>AI_EDU 学习平台 · 1.0</span>
-        <span class="footer-meta"><span id="updated-at" class="updated">—</span><span class="footer-sep">·</span>数据实时更新</span>
+        <span class="footer-meta"><span id="updated-at" class="updated">—</span><span class="footer-sep">·</span>数据来自平台数据库</span>
       </footer>
     </main>
   </div>
 
   <div id="drawer-root"></div>
   <div id="modal-root"></div>
-  <div id="toast-root" class="toast-stack" aria-live="assertive"></div>
+  <div id="toast-root" class="toast-stack" aria-live="polite"></div>
 
   <script src="assets/core.js"></script>
   <script src="assets/charts.js"></script>

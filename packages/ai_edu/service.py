@@ -368,6 +368,21 @@ def get_ops_summary(db: Database, started_at: float | None = None) -> dict[str, 
     latest_event = db.query_one("SELECT MAX(ingested_at) AS at FROM events")
     latest_signal = db.query_one("SELECT MAX(occurred_at) AS at FROM signals")
     latest_submission = db.query_one("SELECT MAX(submitted_at) AS at FROM exam_submissions")
+    queue_counts = {status: 0 for status in ("pending", "running", "done", "failed")}
+    oldest_pending = None
+    for row in db.query(
+        "SELECT status, COUNT(*) AS count, MIN(created_at) AS oldest "
+        "FROM assessment_jobs GROUP BY status ORDER BY status"
+    ):
+        status = str(row["status"])
+        queue_counts[status] = int(row["count"])
+        if status == "pending":
+            oldest_pending = _iso_to_dt(row["oldest"])
+    oldest_age = (
+        round(max(0.0, (datetime.now(timezone.utc) - oldest_pending).total_seconds()), 1)
+        if oldest_pending
+        else None
+    )
     return {
         "generated_at": utc_now(),
         "db_backend": getattr(db, "backend", "unknown"),
@@ -380,6 +395,10 @@ def get_ops_summary(db: Database, started_at: float | None = None) -> dict[str, 
             "samples": len(lags),
             "avg_seconds": round(statistics.mean(lags), 3) if lags else None,
             "max_seconds": round(max(lags), 3) if lags else None,
+        },
+        "assessment_queue": {
+            **queue_counts,
+            "oldest_pending_seconds": oldest_age,
         },
     }
 
