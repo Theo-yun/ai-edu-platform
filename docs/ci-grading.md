@@ -212,6 +212,8 @@ docker compose exec -T ai-edu python scripts/verify_auto_assessment.py --repo st
 # 预期最后输出：[4/4] 自动测评完成：verdict=PASS reasons=[]，并打印 grade_results 记录
 ```
 
+> 实测记录（2026-12-23 14:08，WSL2 Docker 栈）：`deploy_grader.sh` 构建 `ai-edu/grader-python:3.12` 并启动 `grader`（`/healthz` backend=engine），engine 沙箱自测 4/4 一致；`verify_auto_assessment.py --repo stu230106/project-a` 输出 `[4/4] 自动测评完成：verdict=PASS reasons=[]`，`assessment_id=ci-stu230106-project-a-70e7f9591047`，两轮判分各 516ms / 534ms；门户 `GET /api/v1/assessments` 可查到该记录，审计日志 `assessment.auto`（actor=`system`）。证据：`reports/generated/auto-assess-e2e-docker-20261223.json`、`reports/generated/grader-selftest-engine.json`。CI 模板的收尾作业会以 `workflow_run completed` 负载（HMAC 签名）上报平台，真实 push 触发 CI 完成后走同一链路自动判分。
+
 也可以直接向试点仓库推一个提交，等待 Gitea Actions 完成后在门户「测评结果」页或
 `GET /api/v1/assessments` 查看自动生成的记录。
 
@@ -257,4 +259,4 @@ POST /api/v1/assessments
 | 判分服务单测（归档解包穿越防护、语言识别、拉取/解包/内部异常判未判定、HTTP 鉴权） | `tests/test_grader_service.py` |
 | 平台自动触发单测（Webhook→后台→幂等入库、服务不可达判未判定、flaky 由平台复核、未映射账号不猜测） | `tests/test_auto_assess.py` |
 | 判定一致性自测 JSON | `reports/generated/grader-selftest-{docker,engine,local}.json` |
-| 真实试点仓库端到端验证记录 | `reports/generated/auto-assess-e2e-local-20261223.json`（本地后端）+ WSL 栈内 `verify_auto_assessment.py` 输出 |
+| 真实试点仓库端到端验证记录 | `reports/generated/auto-assess-e2e-local-20261223.json`（本地后端）+ `reports/generated/auto-assess-e2e-docker-20261223.json`（WSL 栈内 Docker 沙箱，含两次 runs 耗时、门户记录与审计） |
