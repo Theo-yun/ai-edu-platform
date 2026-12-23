@@ -62,7 +62,7 @@ C++ 模板流水线：clang-format 检查（apt 源已切换 USTC 镜像）→ `
 | 网络 | `--network none`（`HostConfig.NetworkMode=none`，`NetworkDisabled=true`） |
 | 内存 / CPU | `256m`（含 swap 同额）/ `1.0` CPU（`NanoCpus=1e9`） |
 | 进程数 | `--pids-limit 64` |
-| 文件系统 | 根文件系统只读；工作目录只读挂载 `/workspace:ro`；`/tmp` 为 64m tmpfs 且 `noexec`；`/work` 为 128m 可写可执行 tmpfs（供 C++ 编译） |
+| 文件系统 | 根文件系统只读；工作目录只读挂载 `/workspace:ro`；`/tmp` 为 64m tmpfs 且 `noexec`；`/work` 为 128m 可写可执行 tmpfs（`rw,exec`，供 C++ 编译） |
 | 权限 | `--user 65534:65534`（nobody）、`--cap-drop ALL`、`no-new-privileges:true` |
 | 超时 | 容器内 `timeout -s KILL <timeout_s>s <cmd>` 硬超时；宿主侧 `wait` 最长 `timeout_s+15s`，超时强制 `kill` 后删除容器 |
 
