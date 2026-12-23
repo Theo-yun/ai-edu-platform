@@ -63,6 +63,6 @@ fi
 
 cat <<'EOF'
 部署完成。验证端到端自动测评（模拟 CI 上报，真实拉取归档 + 真实沙箱判分）：
-  cd deploy/compose && docker compose exec -T ai-edu python scripts/verify_auto_assessment.py --repo class-2301/project-a
+  cd deploy/compose && docker compose exec -T ai-edu python scripts/verify_auto_assessment.py --repo stu230106/project-a
 随后门户「测评结果」或 GET /api/v1/assessments 即可看到自动生成的记录。
 EOF
