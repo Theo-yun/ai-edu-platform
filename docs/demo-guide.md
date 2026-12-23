@@ -16,7 +16,7 @@
 
 2. 浏览器提前打开并接受自签证书（每个入口首次访问都要点「高级 → 继续前往」）：
 
-   - 平台前端：<https://localhost/portal/>（**需先登录**：`deploy/compose/.env` 中已配置 `AI_EDU_ADMIN_PASSWORD` / `AI_EDU_TEACHER_PASSWORD` / `AI_EDU_DEMO_PASSWORD`，且部署后已执行过 `scripts/seed_users.py`；答辩时用 `admin` 展示「用户与权限」「审计日志」，用 `alice` 展示学生个人范围与考试学号绑定。门户按角色展示页面：学生可见「首页 / 学习记录 / 代码与作业 / 测评结果 / 在线考试」，教师可见「首页 / 学习记录 / 学生账号 / 代码与作业 / 测评结果」，管理员可见「首页 / 系统状态 / 用户管理 / 操作日志」；首页随角色显示个人学习概况、班级概况或管理员工作台。学习记录支持检索与导出 CSV，测评结果支持按结论筛选，在线考试即时出分；右上角可切换深浅主题、开启 15s 自动刷新，`Ctrl+K` 打开快捷搜索）
+   - 平台前端：<https://localhost/portal/>（**需先登录**：`deploy/compose/.env` 中已配置 `AI_EDU_ADMIN_PASSWORD` / `AI_EDU_TEACHER_PASSWORD` / `AI_EDU_DEMO_PASSWORD`，且部署后已执行过 `scripts/seed_users.py`；答辩时用 `admin` 展示「用户与权限」「审计日志」，用 `alice` 展示学生个人范围与考试学号绑定。门户按角色展示页面：学生可见「首页 / 学习记录 / 代码与作业 / 测评结果 / 在线考试」，教师可见「首页 / 学习记录 / 学生账号 / 代码与作业 / 测评结果」，管理员可见全部 9 个页面「首页 / 学习记录 / 学生账号 / 代码与作业 / 测评结果 / 在线考试 / 系统状态 / 用户管理 / 操作日志」；首页随角色显示个人学习概况、班级概况或管理员工作台（平台学习概览、测评分布与全部功能入口）。学习记录支持检索与导出 CSV，测评结果支持按结论筛选，在线考试即时出分；右上角可切换深浅主题、开启 15s 自动刷新，`Ctrl+K` 打开快捷搜索）
    - Gitea：<https://localhost/>（右上角登录演示账号 `alice`，密码见答辩前准备；管理员账号不用于演示）
    - Grafana：<https://localhost/monitor/>（提前登录，密码在 `deploy/compose/.env` 的 `GRAFANA_ADMIN_PASSWORD`，**不要投屏输入**）
    - Prometheus：<http://localhost:9090/alerts> 与 <http://localhost:9090/targets>

@@ -151,58 +151,105 @@
           <span class="kpi-hint">${esc(k.hint)}</span>
         </a>`;
 
+      const activity = ov.daily_activity || [];
+      const sum = (key) => activity.reduce((s, d) => s + (d[key] || 0), 0);
+      const commitSum = sum('code_commit');
+      const buildSum = sum('build_test');
+      const verdictItems = verdictDonutItems(ov.verdicts).map((it) => ({
+        ...it,
+        href: `#/assessments?verdict=${encodeURIComponent(it.verdict)}`,
+      }));
+
       if (isAdmin) {
         const userList = usersRes.status === 'fulfilled' && usersRes.value && usersRes.value.items ? usersRes.value.items : [];
         const enabled = userList.filter((u) => u.active).length;
         const roleCount = (r) => userList.filter((u) => u.role === r).length;
         const kpis = [
-          { label: '用户总数', value: userList.length, hint: '平台全部账号', ico: 'users', tone: 'violet', href: '#/users' },
+          { label: '用户总数', value: userList.length, hint: `教师 ${roleCount('teacher')} · 学生 ${roleCount('student')} · 管理员 ${roleCount('admin')}`, ico: 'users', tone: 'violet', href: '#/users' },
           { label: '已启用账号', value: enabled, hint: '可正常登录', ico: 'userCheck', tone: 'green', href: '#/users' },
-          { label: '教师账号', value: roleCount('teacher'), hint: '查看全班与发布测评', ico: 'user', tone: 'blue', href: '#/users?role=teacher' },
-          { label: '学生账号', value: roleCount('student'), hint: '仅查看本人数据', ico: 'users', tone: 'teal', href: '#/users?role=student' },
-          { label: '管理员账号', value: roleCount('admin'), hint: '管理系统与账号', ico: 'settings', tone: 'amber', href: '#/users?role=admin' },
+          { label: '实名学生', value: c.identities, hint: '已实名绑定账号', ico: 'user', tone: 'blue', href: '#/accounts' },
+          { label: '学习记录', value: c.signals, hint: '代码提交与自动检查', ico: 'activity', tone: 'teal', href: '#/signals' },
+          { label: '活跃仓库', value: (ov.repos || []).length, hint: '有学习活动的仓库', ico: 'repo', tone: 'blue', href: '#/repos' },
+          { label: '测评次数', value: c.assessments, hint: '通过 / 未通过 / 待确认', ico: 'shield', tone: 'amber', href: '#/assessments' },
         ];
-        const entries = [
-          { title: '用户管理', desc: '新建教师与学生账号、分配角色、重置密码', href: '#/users', ico: 'users' },
-          { title: '操作日志', desc: '查看登录、改密与账号管理等关键操作记录', href: '#/audit', ico: 'fileText' },
-          { title: '系统状态', desc: '查看服务运行情况、告警与监控入口', href: '#/ops', ico: 'server' },
+        const entryGroups = [
+          {
+            title: '学习页面',
+            desc: '查看学生学习情况、代码作业与测评考试',
+            items: [
+              { title: '学习记录', desc: '代码提交与自动检查记录', href: '#/signals', ico: 'activity', tone: 'teal' },
+              { title: '学生账号', desc: '学生名单与学习情况汇总', href: '#/accounts', ico: 'users', tone: 'violet' },
+              { title: '代码与作业', desc: '仓库活动、检查结果与提交明细', href: '#/repos', ico: 'repo', tone: 'blue' },
+              { title: '测评结果', desc: '筛选查看并发布测评结果', href: '#/assessments', ico: 'shield', tone: 'amber' },
+              { title: '在线考试', desc: '查看试卷题目与提交情况', href: '#/exam', ico: 'exam', tone: 'green' },
+            ],
+          },
+          {
+            title: '管理页面',
+            desc: '账号权限、操作审计与系统运行状态',
+            items: [
+              { title: '系统状态', desc: '服务运行状态、告警与运维入口', href: '#/ops', ico: 'server', tone: 'green' },
+              { title: '用户管理', desc: '新建账号、分配角色与重置密码', href: '#/users', ico: 'settings', tone: 'violet' },
+              { title: '操作日志', desc: '登录、改密与账号管理记录', href: '#/audit', ico: 'fileText', tone: 'blue' },
+            ],
+          },
         ];
         root.innerHTML = `
           <section class="hero-card hero-compact">
             <div class="hero-main">
               <span class="hero-eyebrow"><span class="pulse-dot"></span>管理员工作台 · ${esc(actorName)}</span>
-              <h2>平台运行状态一目了然</h2>
-              <p>管理账号与角色、查看操作记录、关注服务运行状态。</p>
+              <h2>平台运行与学习情况一览</h2>
+              <p>可查看平台全部页面：账号与权限、学习记录、代码作业、测评与考试，以及系统运行状态。</p>
               <div class="status-row">${statusRow}</div>
             </div>
             <div class="hero-side">
               <div class="hero-actions">
                 <a class="btn btn-white btn-primary-hero" href="#/users">用户管理 ${icon('arrowRight')}</a>
                 <a class="btn btn-glass" href="#/audit">${icon('fileText')} 操作日志</a>
+                <a class="btn btn-glass" href="#/ops">${icon('server')} 系统状态</a>
               </div>
               <span class="hero-note">最近更新 ${esc(A.fmtTime(new Date().toISOString()))}</span>
             </div>
           </section>
-          <section class="kpi-grid">${kpis.map(kpiHtml).join('')}</section>
-          <section class="grid-3">
-            ${entries.map((e) => `<a class="card quick-entry" href="${e.href}">
-              <span class="card-icon">${icon(e.ico)}</span>
-              <h3 class="card-title">${esc(e.title)}</h3>
-              <p class="card-desc">${esc(e.desc)}</p>
-            </a>`).join('')}
+          <section class="kpi-grid cols-6">${kpis.map(kpiHtml).join('')}</section>
+          <section class="grid-charts">
+            <div class="card">
+              ${cardHead({
+                title: '近 14 天学习活动',
+                desc: `代码提交 ${commitSum} 次 · 自动检查 ${buildSum} 次（点击柱形查看当天记录）`,
+                iconName: 'activity',
+                right: '<div class="legend-inline"><span><i class="legend-swatch swatch-1"></i>代码提交</span><span><i class="legend-swatch swatch-2"></i>自动检查</span></div><a class="btn btn-soft btn-sm" href="#/signals">全部记录</a>',
+              })}
+              <div class="chart-box">${charts.activity(activity, { drillHref: (date) => `#/signals?date=${encodeURIComponent(date)}` })}</div>
+            </div>
+            <div class="card">
+              ${cardHead({
+                title: '测评结果分布',
+                desc: '通过、未通过与待确认三种结果；点击图例查看对应记录',
+                iconName: 'shield',
+                right: '<a class="btn btn-soft btn-sm" href="#/assessments">测评结果</a>',
+              })}
+              ${charts.donut(verdictItems, { centerLabel: '次测评', ariaLabel: '测评结果分布' })}
+            </div>
+          </section>
+          <section class="card entry-card">
+            ${cardHead({ title: '全部功能', desc: '管理员可查看平台全部页面，点击进入对应功能', iconName: 'overview' })}
+            ${entryGroups.map((g) => `
+              <div class="entry-group">
+                <div class="entry-group-head"><h4>${esc(g.title)}</h4><span>${esc(g.desc)}</span></div>
+                <div class="entry-grid cols-${g.items.length}">
+                  ${g.items.map((e) => `<a class="entry-tile tone-${e.tone}" href="${e.href}">
+                    <span class="entry-ico">${icon(e.ico)}</span>
+                    <span class="entry-text"><strong>${esc(e.title)}</strong><small>${esc(e.desc)}</small></span>
+                    <span class="entry-go">${icon('arrowRight')}</span>
+                  </a>`).join('')}
+                </div>
+              </div>`).join('')}
           </section>`;
         return;
       }
 
-      const activity = ov.daily_activity || [];
-      const sum = (key) => activity.reduce((s, d) => s + (d[key] || 0), 0);
-      const commitSum = sum('code_commit');
-      const buildSum = sum('build_test');
       const canAllAccounts = A.can('accounts.read.all');
-      const verdictItems = verdictDonutItems(ov.verdicts).map((it) => ({
-        ...it,
-        href: `#/assessments?verdict=${encodeURIComponent(it.verdict)}`,
-      }));
 
       const kpis = personal
         ? [
@@ -1520,6 +1567,7 @@
       let saveTimer = null;
 
       root.innerHTML = `
+        ${isStudent ? '' : `<div class="drill-banner tone-blue">${icon('info')}<span>管理员视角：可查看试卷与题目；如需体验作答流程，请填写学号后提交。</span></div>`}
         <div class="exam-layout">
           <div class="exam-main">
             <section class="card">

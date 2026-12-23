@@ -25,7 +25,9 @@
 
   function routeAllowed(route, user = A.state.user) {
     if (!route) return false;
-    if (route.allowedRoles && (!user || !route.allowedRoles.includes(user.role))) return false;
+    // 系统管理员可查看全部页面（权限仍按 permission 校验，管理员拥有全部权限）
+    const isAdmin = !!(user && user.role === 'admin');
+    if (route.allowedRoles && !isAdmin && (!user || !route.allowedRoles.includes(user.role))) return false;
     if (route.permission && !A.can(route.permission)) return false;
     return true;
   }
