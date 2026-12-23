@@ -1,0 +1,17 @@
+{
+  "verified_at_utc": "2026-12-23T12:38:47Z",
+  "environment": "WSL2 Docker Compose + Nginx HTTPS",
+  "portal_repos": 9,
+  "hosted_redirects": 6,
+  "deleted_repo_guard_pages": 3,
+  "deleted_repos": [
+    "class-2301/project-a",
+    "class-2301/project-b",
+    "class-2301/project-c"
+  ],
+  "unexpected_results": 0,
+  "demo_check": {
+    "passed": 37,
+    "failed": 0
+  }
+}

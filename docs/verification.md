@@ -11,13 +11,13 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **92 passed** |
+| 自动化测试 | `python -m pytest` | **94 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
-| 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、正式考试路由 fail-closed） |
+| 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
 | 前端语法 | `node --check` 4 个 JS 文件 | 通过 |
 
-测试覆盖事件追加与幂等、信号派生与重放、适配器验签、三态判分、沙箱参数与故障注入、自动测评身份归属与幂等、持久队列抢占/重试/租约回收、假名化导出、HTTP、RBAC、CSRF、审计触发器、OAuth 回调等。
+测试覆盖事件追加与幂等、信号派生与重放、适配器验签与仓库可用性三态、仓库安全跳转、三态判分、沙箱参数与故障注入、自动测评身份归属与幂等、持久队列抢占/重试/租约回收、假名化导出、HTTP、RBAC、CSRF、审计触发器、OAuth 回调等。
 
 ## 2. 自动测评判定一致性
 
@@ -78,11 +78,12 @@
 16. 真实试点备份加密：新增 `BACKUP_ENCRYPTION=age` 可选模式，最终生成 `ai_edu_*.dump.age` / `gitea_*.dump.age`；先在明文归档执行 `pg_restore --list`，再加密、原子发布并只记录最终文件的 basename SHA-256。`restore.sh`、`drill.sh` 自动识别 `.age` 并清理明文临时文件；默认 `none` 保持旧部署兼容。备份脚本回归覆盖加密发布、跨目录校验、恢复、演练 JSON、明文兼容与失败清理。
 17. 前端瘦身：删除 `views.js` 中已不再注册、实际不会执行的旧 `legacyExamView`（285 行、约 14 KB）；正式页面只由 `exam.js` 注册。前端回归先验证通用视图不再暗藏考试路由，再验证 `exam.js` 注册成功，避免正式脚本加载失败时静默回退旧实现。
 18. 可观测性补口：Grafana「AI_EDU 平台总览」新增测评活动队列（pending/running/failed）、最早待处理任务等待秒数与 5 分钟队列事件面板；自动化契约测试校验指标表达式和面板 ID 唯一性。
+19. 仓库外链修复：实测门户当前 9 个仓库中，6 个真实托管仓库返回 302 并正常打开；`class-2301/project-a/b/c` 只在门户留有历史学习记录，Gitea 中已经删除或改名，原外链因此裸 404。新增 `GET /api/v1/repo-open/<owner>/<name>`：校验仓库在当前用户门户范围内、通过 Gitea API 区分“存在/确实不存在/临时未知”，仅允许跳往仓库、Actions 或提交页；不存在时返回中文说明页并引导回门户详情，校验故障时保持原直达兼容。真实 WSL 栈验证结果为 6 个正常跳转、3 个说明页、0 个异常；重建 AI_EDU 后 `demo_check.sh` **37/37**，证据见 `reports/pilot/repo-open-validation-20261223.json`。
 
 ## 5. 明确未覆盖或不可外推的边界
 
 - **真实班级长期运营**：当前账号/仓库/提交为仿真试点；没有完整学期的真实运营数据。
-- **本轮运行打磨尚未部署到 WSL 实时栈**：增量物化、备份加密、前端瘦身和 Grafana 队列面板已在 Windows 工作区完成自动化验证，但为避免把“代码通过”混成“线上已生效”，未修改 `/home/edu/ai-edu-platform` 的运行版本。最终交付前需同步并用实际部署/恢复流程复验；现有 37/37 演示栈证据仍对应上一运行版本。
+- **本轮运行打磨为部分部署**：增量物化及其依赖、仓库外链修复已同步到 WSL、重建 `ai-edu` 并复验，`demo_check.sh` 为 37/37；备份加密、旧考试页删除和 Grafana 队列面板仍只在 Windows 交付分支完成代码/脚本验证，尚未同步运行栈。最终交付前仍需对这三项做实际部署复验。
 - **真实 `age` 密钥演练**：备份加密路径已用可控 stub 完整验证脚本编排，但当前 WSL 未安装真实 `age` 二进制；真实试点上线前必须安装 `age`、用真实公钥生成归档，并用离线私钥完成一次 `.dump.age` 恢复演练、核对 `backup_encrypted=1` 与报告 `encrypted=true`。
 - **真实试点工具已准备但未见真实数据**：分库、队列、备份扩展与导出脚本均已验证；真实班级执行后仍需按 `docs/pilot-data-guide.md` 归档授权与最终样本口径。
 - **学期可用率 ≥99.5%**：短期仪表盘数字只能证明监控有效，不能替代完整学期观测。
