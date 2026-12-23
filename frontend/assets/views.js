@@ -1532,7 +1532,8 @@
   // ============================================================
   // 在线考试
   // ============================================================
-  views.exam = {
+  // 旧版演示考试页保留用于迁移对照；实际页面由 assets/exam.js 覆盖注册。
+  const legacyExamView = {
     async render(root, ctx) {
       const examId = ctx.params.exam || 'midterm-2026';
       const data = await A.api(`/api/v1/exams/${examId}/questions`);

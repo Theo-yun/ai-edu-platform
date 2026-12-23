@@ -127,6 +127,24 @@ def seed(db: Database) -> dict:
             {"question_id": row[0], "exam_id": row[1], "prompt": row[2], "answer_key": row[3], "points": row[4]},
             ["question_id"],
         )
+    db.insert_ignore(
+        "exams",
+        {
+            "exam_id": "midterm-2026",
+            "title": "网络工程期中测验",
+            "description": "演示考试：支持服务端草稿、限时自动交卷与幂等提交。",
+            "start_at": "2020-01-01T00:00:00Z",
+            "end_at": "2099-12-31T23:59:59Z",
+            "duration_minutes": 30,
+            "attempts_allowed": 1,
+            "result_policy": "immediate",
+            "shuffle_questions": 0,
+            "published": 1,
+            "created_at": "2026-01-01T00:00:00Z",
+            "updated_at": "2026-01-01T00:00:00Z",
+        },
+        ["exam_id"],
+    )
     result = ingest_events(db, build_events())
     signals, skips = materialize(db)
     return {"events_inserted": result.inserted, "duplicates": result.duplicates, "signals": signals, "identity_skips": skips}

@@ -37,7 +37,8 @@
 | `signals` | 派生表 | 标准信号 `code_commit` / `build_test`，由 `events` 重算 |
 | `identity_skips` | 派生审计表 | 映射不到实名邮箱的提交/CI 记录，宁缺毋滥 |
 | `grade_results` | 业务结果 | 自动测评结论 `PASS` / `FAIL` / `UNDETERMINED` 与原因 |
-| `exam_questions` / `exam_submissions` | 业务数据 | 题库与答卷，提交接口压测对象 |
+| `exams` / `exam_attempts` | 考试状态 | 考试窗口、限次、服务端草稿、截止交卷与成绩公布策略 |
+| `exam_questions` / `exam_submissions` | 业务数据 | 题库、历史提交兼容与压测对象；正式 attempt 提交后同步写入 |
 
 ## 3. 关键流程
 

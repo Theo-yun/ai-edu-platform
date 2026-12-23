@@ -68,5 +68,19 @@
       "exam_draft_key": "ai_edu_exam_draft_v2_midterm-2026_admin",
       "javascript_exceptions": 0
     }
+  },
+  "formal_exam": {
+    "schema": ["exams", "exam_attempts"],
+    "server_draft_autosave": true,
+    "deadline_auto_submit_unit_test": true,
+    "idempotent_submit": true,
+    "attempt_limit_enforced": true,
+    "result_policy_delayed_reveal_test": true,
+    "browser_student": "stu230112",
+    "browser_flow": "start -> autosave -> navigate away/back resume 5 answers -> submit 100 -> reload remains submitted",
+    "inputs_after_submit": 0,
+    "second_attempt_http": 400,
+    "submission_rows_after_duplicate_submit": 1,
+    "javascript_exceptions": 0
   }
 }

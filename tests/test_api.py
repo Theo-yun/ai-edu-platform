@@ -35,6 +35,26 @@ def live(db, monkeypatch):
         "INSERT INTO exam_questions (question_id, exam_id, prompt, answer_key, points) VALUES (?, ?, ?, ?, ?)",
         ["q2", "midterm-2026", "TCP 三次握手第二个报文是?", "SYN-ACK", 60],
     )
+    db.execute(
+        "INSERT INTO exams "
+        "(exam_id, title, description, start_at, end_at, duration_minutes, attempts_allowed, "
+        "result_policy, shuffle_questions, published, created_at, updated_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        [
+            "midterm-2026",
+            "网络工程期中测验",
+            "测试考试",
+            "2020-01-01T00:00:00Z",
+            "2099-12-31T23:59:59Z",
+            30,
+            1,
+            "immediate",
+            0,
+            1,
+            "2026-01-01T00:00:00Z",
+            "2026-01-01T00:00:00Z",
+        ],
+    )
     auth_service.create_user(
         db, "admin", PASSWORDS["admin"], "admin", display_name="系统管理员", email="admin@stu.edu.cn", actor="system"
     )
@@ -286,20 +306,54 @@ def test_exam_submit_and_assessment_verdict(live):
     base = live["base"]
     teacher = live["sessions"]["teacher"]["headers"]
     alice = live["sessions"]["alice"]["headers"]
+    code, text = _request(base + "/api/v1/exams", headers=alice)
+    assert code == 200 and json.loads(text)["items"][0]["exam_id"] == "midterm-2026"
     code, text = _request(base + "/api/v1/exams/midterm-2026/questions", headers=alice)
     assert code == 200 and len(json.loads(text)["questions"]) == 2
 
     code, text = _request(
-        base + "/api/v1/exams/midterm-2026/submit",
+        base + "/api/v1/exams/midterm-2026/attempts",
         method="POST",
         headers=alice,
-        data={"student_no": "2328921001", "answers": {"q1": "2", "q2": "syn-ack"}},
+        data={},
     )
     assert code == 201
+    attempt = json.loads(text)
+    attempt_id = attempt["attempt_id"]
+    assert attempt["status"] == "in_progress" and attempt["student_no"] == "2328921001"
+    assert attempt["remaining_seconds"] > 0 and len(attempt["questions"]) == 2
+
+    code, text = _request(
+        base + f"/api/v1/exam-attempts/{attempt_id}/draft",
+        method="PUT",
+        headers=alice,
+        data={"answers": {"q1": "2"}},
+    )
+    assert code == 200 and json.loads(text)["answers"] == {"q1": "2"}
+
+    code, text = _request(
+        base + f"/api/v1/exam-attempts/{attempt_id}/submit",
+        method="POST",
+        headers=alice,
+        data={"answers": {"q1": "2", "q2": "syn-ack"}},
+    )
+    assert code == 200
     result = json.loads(text)
     assert result["score"] == 100 and result["max_score"] == 100
     assert [r["correct"] for r in result["results"]] == [True, True]
     assert all(r["earned"] == r["points"] for r in result["results"])
+
+    # 幂等：同一 attempt 重复提交不能覆盖第一次成绩，也不能产生第二份答卷
+    code, text = _request(
+        base + f"/api/v1/exam-attempts/{attempt_id}/submit",
+        method="POST",
+        headers=alice,
+        data={"answers": {"q1": "", "q2": ""}},
+    )
+    assert code == 200 and json.loads(text)["score"] == 100
+    assert live["db"].query_one("SELECT COUNT(*) AS n FROM exam_submissions")["n"] == 1
+    code, _ = _request(base + "/api/v1/exams/midterm-2026/attempts", method="POST", headers=alice, data={})
+    assert code == 400
 
     code, text = _request(
         base + "/api/v1/assessments",
@@ -581,28 +635,38 @@ def test_student_scope_teacher_access_and_permission_denials(live):
     code, text = _request(base + "/api/v1/assessments/alice-pass", headers=ah)
     assert code == 200 and json.loads(text)["account"] == "alice"
 
-    # 考试：缺 CSRF 403；冒用他人学号 403；本人提交 201 且学号取自会话
+    # 考试：缺 CSRF 403；即使伪造学号，attempt 仍绑定会话学号
     code, _ = _request(
-        base + "/api/v1/exams/midterm-2026/submit",
+        base + "/api/v1/exams/midterm-2026/attempts",
         method="POST",
         headers=_cookie_only(ah),
-        data={"student_no": "2328921001", "answers": {"q1": "2", "q2": "SYN-ACK"}},
+        data={"student_no": "2328921002"},
     )
     assert code == 403
-    code, _ = _request(
-        base + "/api/v1/exams/midterm-2026/submit",
+    code, text = _request(
+        base + "/api/v1/exams/midterm-2026/attempts",
         method="POST",
         headers=ah,
         data={"student_no": "2328921002", "answers": {"q1": "2", "q2": "SYN-ACK"}},
     )
+    assert code == 201
+    attempt = json.loads(text)
+    assert attempt["student_no"] == "2328921001"
+    attempt_id = attempt["attempt_id"]
+    code, _ = _request(
+        base + f"/api/v1/exam-attempts/{attempt_id}/submit",
+        method="POST",
+        headers=_cookie_only(ah),
+        data={"answers": {"q1": "2", "q2": "SYN-ACK"}},
+    )
     assert code == 403
     code, text = _request(
-        base + "/api/v1/exams/midterm-2026/submit",
+        base + f"/api/v1/exam-attempts/{attempt_id}/submit",
         method="POST",
         headers=ah,
         data={"answers": {"q1": "2", "q2": "SYN-ACK"}},
     )
-    assert code == 201
+    assert code == 200
     result = json.loads(text)
     assert result["student_no"] == "2328921001" and result["score"] == 100
 

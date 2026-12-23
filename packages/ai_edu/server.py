@@ -74,6 +74,14 @@ from .authz import (
 from .auto_assess import AssessmentWorker, schedule_assessment
 from .config import get_settings
 from .db import Database
+from .exams import (
+    current_attempt,
+    get_attempt,
+    list_exams,
+    save_draft,
+    start_attempt,
+    submit_attempt,
+)
 from .metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY
 from .service import (
     BadRequest,
@@ -132,8 +140,14 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/assessments$"), "/api/v1/assessments", "assessments"),
     ("POST", re.compile(r"^/api/v1/assessments$"), "/api/v1/assessments", "create_assessment"),
     ("GET", re.compile(r"^/api/v1/assessments/(?P<assessment_id>[A-Za-z0-9._\-]+)$"), "/api/v1/assessments/{assessment_id}", "get_assessment"),
+    ("GET", re.compile(r"^/api/v1/exams/?$"), "/api/v1/exams", "exams_list"),
+    ("GET", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/attempts/current$"), "/api/v1/exams/{exam_id}/attempts/current", "exam_attempt_current"),
+    ("POST", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/attempts$"), "/api/v1/exams/{exam_id}/attempts", "exam_attempt_start"),
     ("GET", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/questions$"), "/api/v1/exams/{exam_id}/questions", "exam_questions"),
     ("POST", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/submit$"), "/api/v1/exams/{exam_id}/submit", "exam_submit"),
+    ("GET", re.compile(r"^/api/v1/exam-attempts/(?P<attempt_id>[A-Za-z0-9._\-]+)$"), "/api/v1/exam-attempts/{attempt_id}", "exam_attempt_get"),
+    ("PUT", re.compile(r"^/api/v1/exam-attempts/(?P<attempt_id>[A-Za-z0-9._\-]+)/draft$"), "/api/v1/exam-attempts/{attempt_id}/draft", "exam_attempt_draft"),
+    ("POST", re.compile(r"^/api/v1/exam-attempts/(?P<attempt_id>[A-Za-z0-9._\-]+)/submit$"), "/api/v1/exam-attempts/{attempt_id}/submit", "exam_attempt_submit"),
     ("GET", re.compile(r"^/api/v1/users$"), "/api/v1/users", "users_list"),
     ("POST", re.compile(r"^/api/v1/users$"), "/api/v1/users", "users_create"),
     ("PATCH", re.compile(r"^/api/v1/users/(?P<username>[A-Za-z0-9._\-]+)$"), "/api/v1/users/{username}", "user_update"),
@@ -181,6 +195,12 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "get_assessment": ("assessments.read",),
     "exam_questions": ("exams.read",),
     "exam_submit": ("exams.submit",),
+    "exams_list": ("exams.read",),
+    "exam_attempt_current": ("exams.read",),
+    "exam_attempt_start": ("exams.submit",),
+    "exam_attempt_get": ("exams.read",),
+    "exam_attempt_draft": ("exams.submit",),
+    "exam_attempt_submit": ("exams.submit",),
     "users_list": ("users.manage",),
     "users_create": ("users.manage",),
     "user_update": ("users.manage",),
@@ -751,16 +771,67 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"exam_id": exam_id, "questions": get_exam_questions(self.db, exam_id)})
         return 200
 
+    def handle_exams_list(self, query) -> int:
+        self._json(200, {"items": list_exams(self.db, self.current_user)})
+        return 200
+
+    def handle_exam_attempt_current(self, exam_id: str, query) -> int:
+        self._json(200, current_attempt(self.db, exam_id, self.current_user))
+        return 200
+
+    def handle_exam_attempt_start(self, exam_id: str, query) -> int:
+        payload = self._read_json()
+        result = start_attempt(
+            self.db,
+            exam_id,
+            self.current_user,
+            practice_student_no=str(payload.get("student_no") or "").strip(),
+        )
+        audit(
+            self.db,
+            "exam.start",
+            actor=self.current_user["username"],
+            role=self.current_user["role"],
+            target=result["attempt_id"],
+            ip=self._client_ip(),
+            detail={"exam_id": exam_id, "attempt_no": result["attempt_no"], "deadline_at": result["deadline_at"]},
+        )
+        self._json(201, result)
+        return 201
+
+    def handle_exam_attempt_get(self, attempt_id: str, query) -> int:
+        self._json(200, get_attempt(self.db, attempt_id, self.current_user))
+        return 200
+
+    def handle_exam_attempt_draft(self, attempt_id: str, query) -> int:
+        payload = self._read_json()
+        self._json(200, save_draft(self.db, attempt_id, self.current_user, payload))
+        return 200
+
+    def handle_exam_attempt_submit(self, attempt_id: str, query) -> int:
+        payload = self._read_json()
+        result = submit_attempt(self.db, attempt_id, self.current_user, payload)
+        audit(
+            self.db,
+            "exam.submit",
+            actor=self.current_user["username"],
+            role=self.current_user["role"],
+            target=attempt_id,
+            ip=self._client_ip(),
+            detail={
+                "exam_id": result["exam"]["exam_id"],
+                "student_no": result["student_no"],
+                "score": result.get("score"),
+                "submit_reason": result.get("submit_reason"),
+            },
+        )
+        self._json(200 if result.get("status") == "submitted" else 202, result)
+        return 200 if result.get("status") == "submitted" else 202
+
     def handle_exam_submit(self, exam_id: str, query) -> int:
         payload = self._read_json()
         if self.current_user["role"] == "student":
-            own_no = self.current_user.get("student_no")
-            if not own_no:
-                raise Forbidden("账号未绑定学号，请联系管理员")
-            supplied = str(payload.get("student_no") or "").strip()
-            if supplied and supplied != own_no:
-                raise Forbidden("只能提交本人答卷")
-            payload["student_no"] = own_no
+            raise BadRequest("正式考试请通过 attempts 接口开始并提交，旧提交入口仅用于教师压测/练习")
         result = submit_exam(self.db, exam_id, payload)
         audit(
             self.db,

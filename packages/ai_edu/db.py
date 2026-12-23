@@ -101,6 +101,45 @@ SQLITE_DDL = [
         submitted_at TEXT NOT NULL
     )
     """,
+    """
+    CREATE TABLE IF NOT EXISTS exams (
+        exam_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        start_at TEXT NOT NULL,
+        end_at TEXT NOT NULL,
+        duration_minutes INTEGER NOT NULL DEFAULT 30,
+        attempts_allowed INTEGER NOT NULL DEFAULT 1,
+        result_policy TEXT NOT NULL DEFAULT 'immediate',
+        shuffle_questions INTEGER NOT NULL DEFAULT 0,
+        published INTEGER NOT NULL DEFAULT 1,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS exam_attempts (
+        attempt_id TEXT PRIMARY KEY,
+        exam_id TEXT NOT NULL,
+        username TEXT NOT NULL,
+        student_no TEXT NOT NULL,
+        attempt_no INTEGER NOT NULL DEFAULT 1,
+        status TEXT NOT NULL DEFAULT 'in_progress',
+        question_order TEXT NOT NULL,
+        answers TEXT NOT NULL DEFAULT '{}',
+        started_at TEXT NOT NULL,
+        deadline_at TEXT NOT NULL,
+        last_saved_at TEXT,
+        submitted_at TEXT,
+        submit_reason TEXT,
+        score INTEGER,
+        max_score INTEGER,
+        results TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (exam_id, username, attempt_no)
+    )
+    """,
     # ---- 认证与授权（RBAC） ----
     """
     CREATE TABLE IF NOT EXISTS users (
@@ -172,6 +211,7 @@ COMMON_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_identity_skips_event ON identity_skips(event_id)",
     "CREATE INDEX IF NOT EXISTS idx_grade_results_account_created ON grade_results(account, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_exam_submissions_exam_student ON exam_submissions(exam_id, student_no)",
+    "CREATE INDEX IF NOT EXISTS idx_exam_attempts_user_status ON exam_attempts(exam_id, username, status)",
     "CREATE INDEX IF NOT EXISTS idx_assessment_jobs_claim ON assessment_jobs(status, available_at, created_at)",
 ]
 

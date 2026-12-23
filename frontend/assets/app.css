@@ -940,6 +940,7 @@ select:disabled, .form-field input:disabled, .answer-input:disabled { opacity: 0
 .exam-main { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .exam-questions { display: flex; flex-direction: column; gap: 12px; }
 .timer-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-family: var(--mono); font-size: 12px; font-weight: 600; color: var(--ink-2); }
+.timer-chip.is-urgent { color: var(--red); border-color: var(--red); background: var(--red-bg); }
 .timer-chip svg { width: 14px; height: 14px; color: var(--brand); }
 .progress-line { height: 8px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
 .progress-fill { height: 100%; border-radius: 99px; background: linear-gradient(90deg, var(--brand), var(--teal)); transition: width 0.3s ease; }
