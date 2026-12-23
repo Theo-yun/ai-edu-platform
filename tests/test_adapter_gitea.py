@@ -1,0 +1,53 @@
+"""Gitea Webhook 适配器：签名校验、幂等、信号产出。"""
+
+from conftest import WEBHOOK_SECRET, commit, post_webhook, push_payload, workflow_run_payload
+
+from packages.adapters.gitea import GiteaAdapter
+from packages.ai_edu.signals import materialize
+
+
+def test_bad_signature_rejected(db):
+    adapter = GiteaAdapter(db, secret=WEBHOOK_SECRET)
+    code, body = post_webhook(adapter, "push", push_payload([commit("a1", "alice@stu.edu.cn")]), secret="wrong")
+    assert code == 401 and "error" in body
+    assert db.query_one("SELECT COUNT(*) AS c FROM events")["c"] == 0
+
+
+def test_push_webhook_creates_commit_signals_and_is_idempotent(db):
+    adapter = GiteaAdapter(db, secret=WEBHOOK_SECRET)
+    payload = push_payload([commit("a1", "alice@stu.edu.cn"), commit("a2", "stranger@qq.com")])
+    code, body = post_webhook(adapter, "push", payload, delivery="del-1")
+    assert code == 202 and body["inserted"] == 1
+    # 重复投递（相同 delivery id 或不同 delivery id）都不应重复入库
+    code2, body2 = post_webhook(adapter, "push", payload, delivery="del-1")
+    code3, body3 = post_webhook(adapter, "push", payload, delivery="del-2")
+    assert body2["duplicates"] == 1 and body3["duplicates"] == 1
+    assert db.query_one("SELECT COUNT(*) AS c FROM events")["c"] == 1
+
+    signals, skips = materialize(db)
+    assert signals == 1 and skips == 1
+    row = db.query_one("SELECT * FROM signals")
+    assert row["signal_type"] == "code_commit" and row["account"] == "alice" and row["repo"] == "class-2301/project-a"
+
+
+def test_workflow_run_webhook_creates_build_test_signal(db):
+    adapter = GiteaAdapter(db, secret=WEBHOOK_SECRET)
+    code, body = post_webhook(adapter, "workflow_run", workflow_run_payload(run_id=55, conclusion="failure"), delivery="del-w1")
+    assert code == 202 and body["inserted"] == 1
+    # 非 completed 动作忽略
+    code2, _ = post_webhook(adapter, "workflow_run", workflow_run_payload(run_id=56, action="in_progress"), delivery="del-w2")
+    assert code2 == 202
+    signals, _ = materialize(db)
+    assert signals == 1
+    row = db.query_one("SELECT * FROM signals WHERE signal_type = 'build_test'")
+    assert row["account"] == "alice"
+    import json
+    payload = json.loads(row["payload"])
+    assert payload["run_id"] == "55" and payload["passed"] is False and payload["duration_ms"] == 150000
+
+
+def test_branch_delete_push_ignored(db):
+    adapter = GiteaAdapter(db, secret=WEBHOOK_SECRET)
+    payload = push_payload([], after="0000000000000000000000000000000000000000")
+    code, body = post_webhook(adapter, "push", payload, delivery="del-zero")
+    assert code == 202 and body["status"] == "ignored"

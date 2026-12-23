@@ -1,0 +1,92 @@
+replicaCount: 2
+
+image:
+  repository: ai-edu/platform
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "8080"
+  prometheus.io/path: "/metrics"
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# 必须提前创建，包含 AI_EDU_DB_URL 与 AI_EDU_WEBHOOK_SECRET
+existingSecret: ai-edu-secrets
+
+env:
+  AI_EDU_PORT: "8080"
+  AI_EDU_SERVICE_NAME: ai-edu
+  GRADER_BACKEND: "docker"
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 384Mi
+
+probes:
+  liveness: /healthz
+  readiness: /readyz
+
+terminationGracePeriodSeconds: 30
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  enabled: false
+  className: traefik
+  annotations: {}
+  hosts:
+    - host: ai-edu.example.edu.cn
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+serviceMonitor:
+  enabled: false
+  interval: 15s
+  labels: {}
+
+prometheusRule:
+  enabled: false
+  labels: {}
+
+nodeSelector: {}
+tolerations: []
+affinity: {}

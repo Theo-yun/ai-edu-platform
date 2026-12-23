@@ -1,0 +1,74 @@
+"""事件幂等、实名映射跳过、信号派生。"""
+
+from packages.ai_edu.events import EVENT_CI_COMPLETED, EVENT_COMMIT_PUSHED, Event, ingest_events
+from packages.ai_edu.signals import materialize, signal_digest
+
+
+def test_duplicate_delivery_inserts_once(db):
+    ev = Event(EVENT_COMMIT_PUSHED, "gitea", "2026-04-01T08:00:00Z", {"repo": "r", "branch": "main", "commits": []}, source_ref="r:push:abc")
+    first = ingest_events(db, [ev])
+    second = ingest_events(db, [ev])
+    assert first.inserted == 1 and second.inserted == 0 and second.duplicates == 1
+    assert db.query_one("SELECT COUNT(*) AS c FROM events")["c"] == 1
+
+
+def test_signals_derived_and_unmapped_email_skipped(db):
+    events = [
+        Event(
+            EVENT_COMMIT_PUSHED,
+            "gitea",
+            "2026-04-01T08:00:00Z",
+            {
+                "repo": "class-2301/project-a",
+                "branch": "main",
+                "commits": [
+                    {"sha": "c1", "message": "init", "author_email": "alice@stu.edu.cn", "timestamp": "2026-04-01T08:00:00Z", "additions": 10, "deletions": 2, "files_changed": 3},
+                    {"sha": "c2", "message": "anon", "author_email": "stranger@qq.com", "timestamp": "2026-04-01T08:01:00Z"},
+                    {"sha": "c3", "message": "upper", "author_email": "BOB@stu.edu.cn", "timestamp": "2026-04-01T08:02:00Z"},
+                ],
+            },
+            source_ref="r:push:head1",
+        ),
+        Event(
+            EVENT_CI_COMPLETED,
+            "gitea",
+            "2026-04-01T08:05:00Z",
+            {
+                "repo": "class-2301/project-a",
+                "run_id": 7,
+                "workflow": "ci",
+                "commit_sha": "c1",
+                "conclusion": "failure",
+                "duration_ms": 5000,
+                "actor_email": "",
+                "commit_author_email": "alice@stu.edu.cn",
+                "tests_total": 12,
+                "tests_failed": 2,
+            },
+            source_ref="r:run:7",
+        ),
+        Event(
+            EVENT_CI_COMPLETED,
+            "gitea",
+            "2026-04-01T08:06:00Z",
+            {"repo": "class-2301/project-a", "run_id": 8, "conclusion": "success", "actor_email": "ghost@qq.com", "commit_author_email": ""},
+            source_ref="r:run:8",
+        ),
+    ]
+    ingest_events(db, events)
+    signals_count, skips_count = materialize(db)
+    # 3 commits: only c1 + c3 mapped; 2 CI runs: only run 7 mapped → 3 signals, 2 skips
+    assert signals_count == 3
+    assert skips_count == 2
+    rows = db.query("SELECT signal_type, account, repo, payload FROM signals ORDER BY signal_id")
+    types = [r["signal_type"] for r in rows]
+    assert types.count("code_commit") == 2 and types.count("build_test") == 1
+    by_account = {r["account"] for r in rows}
+    assert by_account == {"alice", "bob"}
+    # 未映射邮箱绝不生成任何信号
+    for row in rows:
+        assert "stranger" not in row["payload"] and "ghost" not in row["payload"]
+    skip_emails = {r["email"] for r in db.query("SELECT email FROM identity_skips")}
+    assert skip_emails == {"stranger@qq.com", "ghost@qq.com"}
+    digest = signal_digest(db)
+    assert digest["code_commit"] == 2 and digest["build_test"] == 1

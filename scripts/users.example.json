@@ -1,0 +1,7 @@
+[
+  {"username": "alice", "email": "alice@stu.edu.cn", "password": "ChangeMe-Alice-2026", "extra_emails": []},
+  {"username": "bob", "email": "bob@stu.edu.cn", "password": "ChangeMe-Bob-2026", "extra_emails": []},
+  {"username": "carol", "email": "carol@stu.edu.cn", "password": "ChangeMe-Carol-2026", "extra_emails": []},
+  {"username": "dave", "email": "dave@stu.edu.cn", "password": "ChangeMe-Dave-2026", "extra_emails": []},
+  {"username": "erin", "email": "erin@stu.edu.cn", "password": "ChangeMe-Erin-2026", "extra_emails": []}
+]

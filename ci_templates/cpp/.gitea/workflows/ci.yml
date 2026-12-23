@@ -1,0 +1,108 @@
+name: cpp-ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build_test:
+    name: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: https://gitea.com/actions/checkout@v4
+      - name: Install toolchain
+        run: |
+          sed -i 's|http://archive.ubuntu.com/ubuntu|https://mirrors.ustc.edu.cn/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://mirrors.ustc.edu.cn/ubuntu|g' \
+            /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends g++ make clang-format
+      - name: Format check
+        run: |
+          find src tests -name '*.cpp' -o -name '*.hpp' | xargs clang-format --dry-run --Werror
+      - name: Identity notice (提交邮箱与实名账号一致性提示)
+        continue-on-error: true
+        shell: bash
+        env:
+          STUDENT_EMAIL: ${{ secrets.STUDENT_EMAIL }}
+        run: |
+          if [ -z "$STUDENT_EMAIL" ]; then exit 0; fi
+          ACTUAL=$(git log -1 --format='%ae' | tr 'A-Z' 'a-z')
+          if [ "$ACTUAL" != "$(echo "$STUDENT_EMAIL" | tr 'A-Z' 'a-z')" ]; then
+            echo "::warning::提交邮箱 $ACTUAL 与实名绑定邮箱不一致，本次提交可能无法计入学生档案"
+          fi
+      - name: Build and test
+        run: make test && ls -lh build/test_calculator
+
+  report:
+    name: report-ci-result
+    runs-on: ubuntu-latest
+    needs: [build_test]
+    if: always()
+    steps:
+      - name: Checkout
+        uses: https://gitea.com/actions/checkout@v4
+      - name: Report CI result to AI_EDU
+        continue-on-error: true
+        shell: bash
+        env:
+          AI_EDU_WEBHOOK_URL: http://ai-edu:8080/webhooks/gitea
+          WEBHOOK_SECRET: ${{ secrets.AI_EDU_WEBHOOK_SECRET }}
+          RUN_ID: ${{ gitea.run_id }}
+          JOB_RESULTS: "build_test=${{ needs.build_test.result }}"
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import hmac
+          import json
+          import os
+          import subprocess
+          import urllib.request
+          from datetime import datetime, timezone
+
+          secret = os.environ.get("WEBHOOK_SECRET", "")
+          if not secret:
+              print("AI_EDU_WEBHOOK_SECRET 未配置，跳过上报")
+              raise SystemExit(0)
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], text=True).strip()
+
+          pairs = [item.split("=", 1) for item in os.environ.get("JOB_RESULTS", "").split() if "=" in item]
+          conclusion = "success" if pairs and all(v == "success" for _, v in pairs) else "failure"
+          now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          repo = os.environ.get("GITHUB_REPOSITORY") or "/".join(git("remote", "get-url", "origin").rsplit("/", 2)[-2:]).removesuffix(".git")
+          email = git("log", "-1", "--format=%ae").lower()
+          run_id = os.environ.get("RUN_ID") or os.environ.get("GITHUB_RUN_ID") or f"local-{now}"
+          payload = {
+              "action": "completed",
+              "repository": {"full_name": repo},
+              "sender": {"email": email},
+              "workflow_run": {
+                  "id": run_id,
+                  "name": os.environ.get("GITHUB_WORKFLOW") or "cpp-ci",
+                  "head_sha": os.environ.get("GITHUB_SHA") or git("rev-parse", "HEAD"),
+                  "head_commit": {"author": {"email": email}},
+                  "conclusion": conclusion,
+                  "status": "completed",
+                  "created_at": now,
+                  "run_started_at": now,
+                  "updated_at": now,
+              },
+          }
+          body = json.dumps(payload).encode("utf-8")
+          signature = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+          request = urllib.request.Request(
+              os.environ.get("AI_EDU_WEBHOOK_URL", "http://ai-edu:8080/webhooks/gitea"),
+              data=body,
+              method="POST",
+              headers={
+                  "Content-Type": "application/json",
+                  "X-Gitea-Event": "workflow_run",
+                  "X-Gitea-Delivery": f"ci-report-{run_id}",
+                  "X-Gitea-Signature": signature,
+              },
+          )
+          with urllib.request.urlopen(request, timeout=10) as resp:
+              print(resp.status, resp.read().decode("utf-8", errors="replace"))
+          PY

@@ -1,0 +1,17 @@
+AI_EDU 已部署。
+
+检查状态：
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "ai-edu.fullname" . }}
+
+滚动更新（零停机）：
+  kubectl -n {{ .Release.Namespace }} set image deploy/{{ include "ai-edu.fullname" . }} ai-edu={{ .Values.image.repository }}:<新版本>
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "ai-edu.fullname" . }} --timeout=120s
+
+回滚（≤5 分钟）：
+  kubectl -n {{ .Release.Namespace }} rollout undo deploy/{{ include "ai-edu.fullname" . }}
+  kubectl -n {{ .Release.Namespace }} rollout status deploy/{{ include "ai-edu.fullname" . }}
+
+查看历史版本：
+  kubectl -n {{ .Release.Namespace }} rollout history deploy/{{ include "ai-edu.fullname" . }}
+
+注意：Secret {{ .Values.existingSecret }} 需提前创建（AI_EDU_DB_URL、AI_EDU_WEBHOOK_SECRET），本 Chart 不保存任何凭据。

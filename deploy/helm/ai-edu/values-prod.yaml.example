@@ -1,0 +1,60 @@
+# 生产环境覆盖示例：helm install ai-edu deploy/helm/ai-edu -n ai-edu -f values-prod.yaml
+replicaCount: 2
+
+image:
+  repository: registry.class2301.edu.cn/ai-edu/platform
+  tag: "1.0.0"
+  pullPolicy: IfNotPresent
+
+# 预先通过 kubectl create secret generic ai-edu-secrets 创建，禁止写入 values
+existingSecret: ai-edu-secrets
+
+env:
+  AI_EDU_PORT: "8080"
+  AI_EDU_SERVICE_NAME: ai-edu
+  GRADER_BACKEND: "docker"
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  targetCPUUtilizationPercentage: 70
+
+podDisruptionBudget:
+  enabled: true
+  minAvailable: 1
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt-prod
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+  hosts:
+    - host: ai-edu.class2301.edu.cn
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - secretName: ai-edu-tls
+      hosts:
+        - ai-edu.class2301.edu.cn
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  labels:
+    release: kube-prometheus-stack
+
+prometheusRule:
+  enabled: true
+  labels:
+    release: kube-prometheus-stack

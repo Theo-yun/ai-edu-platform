@@ -1,0 +1,44 @@
+# 命名空间内网络隔离（等保 2.1 网络架构 / 3.2 访问控制 / R7）：
+#   1) 默认拒绝所有入站流量；
+#   2) 仅放行命名空间内 Pod 互访（ai-edu ↔ postgres ↔ gitea ↔ optics-vlab）；
+#   3) 仅放行 kube-system 内 Ingress 控制器（k3s 自带 traefik）访问。
+# 说明：k3s 默认 flannel 网络插件自带 kube-router 策略控制器，支持 NetworkPolicy。
+#       出站流量本文件不做限制（未声明 Egress），如需全拒出站另加 Egress 策略并放行 DNS。
+#       本文件不改变 deploy/k3s/drill.sh 的行为（演练脚本按单文件 apply，不引用本策略）。
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny-ingress
+  namespace: ai-edu
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-intra-namespace
+  namespace: ai-edu
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector: {}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-ingress-controller
+  namespace: ai-edu
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system

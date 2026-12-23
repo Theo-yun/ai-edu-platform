@@ -1,0 +1,16 @@
+# 部署提示：复制为 /etc/systemd/system/ai-edu-backup.timer，然后
+#   sudo systemctl daemon-reload && sudo systemctl enable --now ai-edu-backup.timer
+#   systemctl list-timers ai-edu-backup.timer
+# 与 crontab 方式二选一，不要同时启用。
+[Unit]
+Description=AI_EDU 每日 02:15 数据库备份与异地复制
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+Persistent=true
+RandomizedDelaySec=120
+AccuracySec=30s
+Unit=ai-edu-backup.service
+
+[Install]
+WantedBy=timers.target

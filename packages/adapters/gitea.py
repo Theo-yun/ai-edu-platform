@@ -1,0 +1,348 @@
+"""Gitea 适配器：Webhook 实时采集 + REST API 回补。
+
+铁律 4：适配器只采集，不改核心；本文件是接入新代码托管平台时唯一需要改动的地方。
+输出两类标准事件：commit.pushed 与 ci.completed，由核心派生出 code_commit / build_test 信号。
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import hmac
+import json
+import os
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any
+
+from packages.ai_edu.db import Database
+from packages.ai_edu.events import (
+    EVENT_CI_COMPLETED,
+    EVENT_COMMIT_PUSHED,
+    Event,
+    IngestResult,
+    ingest_events,
+)
+from packages.ai_edu.metrics import LAST_INGEST, SIGNALS_INSERTED, WEBHOOK_EVENTS
+from packages.ai_edu.signals import materialize
+
+SOURCE = "gitea"
+MAX_BODY_BYTES = 2 * 1024 * 1024
+
+
+def _parse_iso(value: str | None) -> str:
+    if not value:
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    text = value.replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(text)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except ValueError:
+        return value
+
+
+def verify_signature(secret: str, body: bytes, signature: str | None) -> bool:
+    """校验 X-Gitea-Signature（HMAC-SHA256 十六进制）。未配置密钥时拒绝所有请求。"""
+    if not secret or not signature:
+        return False
+    expected = hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+    return hmac.compare_digest(expected, signature.strip().lower())
+
+
+def _normalize_commit(raw: dict[str, Any]) -> dict[str, Any]:
+    sha = raw.get("id") or raw.get("sha") or ""
+    author = raw.get("author") or {}
+    commit_meta = raw.get("commit") if isinstance(raw.get("commit"), dict) else {}
+    commit_author = commit_meta.get("author") or {}
+    files = raw.get("files") or []
+    added = raw.get("added") or []
+    removed = raw.get("removed") or []
+    modified = raw.get("modified") or []
+    stats = raw.get("stats") or {}
+    files_changed = (
+        stats.get("total")
+        if stats.get("total") is not None
+        else (len(files) if files else len(added) + len(removed) + len(modified))
+    )
+    return {
+        "sha": sha,
+        "message": (raw.get("message") or commit_meta.get("message") or "").strip(),
+        "author_email": (author.get("email") or commit_author.get("email") or "").strip().lower(),
+        "author_name": author.get("name") or commit_author.get("name") or author.get("username") or "",
+        "timestamp": _parse_iso(raw.get("timestamp") or commit_author.get("date")),
+        "additions": int(stats.get("additions", 0)),
+        "deletions": int(stats.get("deletions", 0)),
+        "files_changed": int(files_changed or 0),
+    }
+
+
+class GiteaAdapter:
+    def __init__(self, db: Database, secret: str | None = None):
+        self.db = db
+        self.secret = (secret if secret is not None else os.environ.get("AI_EDU_WEBHOOK_SECRET", "")).strip()
+
+    # -- Webhook 实时入口 ---------------------------------------------------
+    def to_events(self, gitea_event: str, payload: dict[str, Any], delivery_id: str = "") -> list[Event]:
+        repo = (payload.get("repository") or {}).get("full_name", "")
+        sender = payload.get("sender") or {}
+        if gitea_event == "push":
+            if str(payload.get("after", "")).strip("0") == "":
+                return []  # 删除分支
+            branch = str(payload.get("ref", "")).removeprefix("refs/heads/")
+            commits = [_normalize_commit(c) for c in payload.get("commits") or []]
+            commits = [c for c in commits if c["sha"]]
+            if not commits:
+                return []
+            event = Event(
+                event_type=EVENT_COMMIT_PUSHED,
+                source=SOURCE,
+                occurred_at=commits[-1]["timestamp"],
+                actor_email=(payload.get("pusher") or sender).get("email"),
+                payload={
+                    "repo": repo,
+                    "branch": branch,
+                    "commits": commits,
+                    "delivery_id": delivery_id,
+                    "ref": payload.get("ref", ""),
+                    "compare_url": payload.get("compare_url", ""),
+                },
+                source_ref=f"{repo}:push:{payload.get('after') or commits[-1]['sha']}",
+            )
+            return [event]
+
+        if gitea_event in ("workflow_run", "workflow_job"):
+            run = payload.get("workflow_run") or {}
+            action = payload.get("action", "")
+            if gitea_event == "workflow_run" and action != "completed":
+                return []
+            conclusion = str(run.get("conclusion") or payload.get("conclusion") or "").lower()
+            started = _parse_iso(run.get("run_started_at") or run.get("created_at"))
+            finished = _parse_iso(run.get("updated_at") or run.get("completed_at"))
+            duration_ms = 0
+            try:
+                duration_ms = max(
+                    0,
+                    int(
+                        (
+                            datetime.fromisoformat(finished.replace("Z", "+00:00"))
+                            - datetime.fromisoformat(started.replace("Z", "+00:00"))
+                        ).total_seconds()
+                        * 1000
+                    ),
+                )
+            except ValueError:
+                pass
+            run_id = str(run.get("id") or payload.get("id") or "")
+            head_commit = run.get("head_commit") or {}
+            head_author = head_commit.get("author") or {}
+            event = Event(
+                event_type=EVENT_CI_COMPLETED,
+                source=SOURCE,
+                occurred_at=finished,
+                actor_email=sender.get("email") or head_author.get("email"),
+                payload={
+                    "repo": repo,
+                    "run_id": run_id,
+                    "workflow": run.get("name") or run.get("path") or "ci",
+                    "commit_sha": run.get("head_sha") or payload.get("sha") or "",
+                    "conclusion": conclusion,
+                    "status": run.get("status", "completed"),
+                    "started_at": started,
+                    "finished_at": finished,
+                    "duration_ms": duration_ms,
+                    "actor_email": (sender.get("email") or "").lower(),
+                    "commit_author_email": (head_author.get("email") or "").lower(),
+                    "delivery_id": delivery_id,
+                },
+                source_ref=f"{repo}:run:{run_id}:{action}",
+            )
+            return [event]
+
+        return []
+
+    def handle_webhook(self, headers: dict[str, str], body: bytes) -> tuple[int, dict[str, Any]]:
+        if len(body) > MAX_BODY_BYTES:
+            WEBHOOK_EVENTS.inc(result="payload_too_large")
+            return 413, {"error": "payload too large"}
+        lowered = {k.lower(): v for k, v in headers.items()}
+        signature = lowered.get("x-gitea-signature") or lowered.get("x-hub-signature-256", "").removeprefix("sha256=")
+        if not verify_signature(self.secret, body, signature):
+            WEBHOOK_EVENTS.inc(result="bad_signature")
+            return 401, {"error": "invalid signature"}
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            WEBHOOK_EVENTS.inc(result="bad_payload")
+            return 400, {"error": "invalid json"}
+        gitea_event = lowered.get("x-gitea-event", "")
+        delivery_id = lowered.get("x-gitea-delivery") or lowered.get("x-github-delivery", "")
+        events = self.to_events(gitea_event, payload, delivery_id)
+        if not events:
+            WEBHOOK_EVENTS.inc(result="ignored")
+            return 202, {"status": "ignored", "event": gitea_event}
+        result = ingest_events(self.db, events)
+        if result.inserted:
+            materialize(self.db)
+        self._after_ingest(result)
+        WEBHOOK_EVENTS.inc(result="accepted")
+        return 202, {
+            "status": "accepted",
+            "event": gitea_event,
+            "received": result.received,
+            "inserted": result.inserted,
+            "duplicates": result.duplicates,
+        }
+
+    def _after_ingest(self, result: IngestResult) -> None:
+        if result.inserted:
+            LAST_INGEST.set(time.time())
+            for event_id in result.event_ids:
+                row = self.db.query_one("SELECT event_type FROM events WHERE event_id = ?", [event_id])
+                if row:
+                    SIGNALS_INSERTED.inc(event_type=row["event_type"])
+
+    # -- REST API 回补 ------------------------------------------------------
+    def backfill(self, client: "GiteaClient", owner: str, repo: str, since: str | None = None, max_pages: int = 3) -> IngestResult:
+        events: list[Event] = []
+        full_name = f"{owner}/{repo}"
+        for commit in client.list_commits(owner, repo, since=since, max_pages=max_pages):
+            normalized = _normalize_commit(commit)
+            if not normalized["sha"]:
+                continue
+            events.append(
+                Event(
+                    event_type=EVENT_COMMIT_PUSHED,
+                    source=SOURCE,
+                    occurred_at=normalized["timestamp"],
+                    actor_email=normalized["author_email"],
+                    payload={"repo": full_name, "branch": "", "commits": [normalized], "delivery_id": "api-backfill"},
+                    source_ref=f"{full_name}:commit:{normalized['sha']}",
+                )
+            )
+        for run in client.list_action_runs(owner, repo, max_pages=max_pages):
+            run_id = str(run.get("id") or "")
+            if not run_id:
+                continue
+            started = _parse_iso(run.get("run_started_at") or run.get("created_at"))
+            finished = _parse_iso(run.get("updated_at") or started)
+            head_commit = run.get("head_commit") or {}
+            events.append(
+                Event(
+                    event_type=EVENT_CI_COMPLETED,
+                    source=SOURCE,
+                    occurred_at=finished,
+                    actor_email=(run.get("trigger_user") or {}).get("email") if isinstance(run.get("trigger_user"), dict) else None,
+                    payload={
+                        "repo": full_name,
+                        "run_id": run_id,
+                        "workflow": run.get("name") or "ci",
+                        "commit_sha": run.get("head_sha") or "",
+                        "conclusion": str(run.get("conclusion") or "").lower(),
+                        "status": run.get("status") or "completed",
+                        "started_at": started,
+                        "finished_at": finished,
+                        "actor_email": ((run.get("trigger_user") or {}).get("email") or "").lower()
+                        if isinstance(run.get("trigger_user"), dict)
+                        else "",
+                        "commit_author_email": ((head_commit.get("author") or {}).get("email") or "").lower(),
+                        "delivery_id": "api-backfill",
+                    },
+                    source_ref=f"{full_name}:run:{run_id}",
+                )
+            )
+        result = ingest_events(self.db, events)
+        if result.inserted:
+            materialize(self.db)
+        self._after_ingest(result)
+        return result
+
+
+class GiteaClient:
+    """极简 Gitea REST 客户端（urllib 实现，无第三方依赖）。"""
+
+    def __init__(self, base_url: str, token: str, timeout: float = 10.0):
+        self.base_url = base_url.rstrip("/")
+        self.token = token
+        self.timeout = timeout
+
+    def _get_json(self, path: str, params: dict[str, Any] | None = None) -> Any:
+        url = self.base_url + path
+        if params:
+            url += "?" + urllib.parse.urlencode(params)
+        request = urllib.request.Request(url, headers={"Authorization": f"token {self.token}", "Accept": "application/json"})
+        with urllib.request.urlopen(request, timeout=self.timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    def list_commits(self, owner: str, repo: str, since: str | None = None, max_pages: int = 3, limit: int = 50) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            params: dict[str, Any] = {"limit": limit, "page": page}
+            if since:
+                params["since"] = since
+            try:
+                batch = self._get_json(f"/api/v1/repos/{owner}/{repo}/commits", params)
+            except urllib.error.HTTPError:
+                break
+            if not isinstance(batch, list) or not batch:
+                break
+            items.extend(batch)
+            if len(batch) < limit:
+                break
+        return items
+
+    def list_action_runs(self, owner: str, repo: str, max_pages: int = 3, limit: int = 50) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for page in range(1, max_pages + 1):
+            try:
+                data = self._get_json(
+                    f"/api/v1/repos/{owner}/{repo}/actions/runs", {"limit": limit, "page": page}
+                )
+            except urllib.error.HTTPError:
+                break
+            batch = data.get("workflow_runs", data) if isinstance(data, dict) else data
+            if not isinstance(batch, list) or not batch:
+                break
+            items.extend(batch)
+            if len(batch) < limit:
+                break
+        return items
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Gitea 适配器：Webhook 与 API 回补")
+    sub = parser.add_subparsers(dest="command", required=True)
+    p_hook = sub.add_parser("webhook", help="处理一个保存到文件的 Webhook 请求")
+    p_hook.add_argument("--event", required=True)
+    p_hook.add_argument("--delivery", default="manual")
+    p_hook.add_argument("--body", required=True, help="请求体 JSON 文件")
+    p_hook.add_argument("--signature", required=True)
+    p_sync = sub.add_parser("sync", help="通过 REST API 回补仓库历史")
+    p_sync.add_argument("--owner", required=True)
+    p_sync.add_argument("--repo", required=True)
+    p_sync.add_argument("--since", default=None)
+    args = parser.parse_args(argv)
+
+    db = Database()
+    adapter = GiteaAdapter(db)
+    if args.command == "webhook":
+        body = open(args.body, "rb").read()
+        code, payload = adapter.handle_webhook(
+            {"X-Gitea-Event": args.event, "X-Gitea-Delivery": args.delivery, "X-Gitea-Signature": args.signature},
+            body,
+        )
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0 if code < 300 else 1
+
+    client = GiteaClient(os.environ.get("GITEA_BASE_URL", ""), os.environ.get("GITEA_TOKEN", ""))
+    result = adapter.backfill(client, args.owner, args.repo, since=args.since)
+    print(json.dumps({"received": result.received, "inserted": result.inserted, "duplicates": result.duplicates}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

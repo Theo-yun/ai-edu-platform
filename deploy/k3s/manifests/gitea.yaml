@@ -1,0 +1,151 @@
+# k3s 数据层：Gitea（代码托管）。凭据来自预先创建的 postgres-credentials Secret。
+# 注：命名空间启用了 Pod Security Admission restricted，Pod 必须满足受限规范。
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gitea-data
+  namespace: ai-edu
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 30Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gitea
+  namespace: ai-edu
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: gitea
+  template:
+    metadata:
+      labels:
+        app: gitea
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        # gitea/gitea:*-rootless 镜像以 uid/gid 1000（git 用户）运行，原生适配 restricted 策略
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: gitea
+          # 必须使用 -rootless 镜像：普通 gitea/gitea:1.22.3 的 entrypoint 以 root 启动 s6-svscan，
+          # 会在 scandir（/etc/s6）下创建 .s6-svscan/lock；restricted 策略以 uid 1000 运行写不了
+          # root 属主的 /etc/s6，报 "s6-svscan: fatal: unable to open .s6-svscan/lock: Permission denied"。
+          # -rootless 镜像不使用 s6/root，直接把数据与配置放到 /data 下的持久卷。
+          image: gitea/gitea:1.22.3-rootless
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 3000
+              name: http
+            # 非 root 无法绑定 22，容器内内置 SSH 服务监听 2222（Service 再把 22 映射过来）
+            - containerPort: 2222
+              name: ssh
+          env:
+            - name: GITEA_WORK_DIR
+              value: /data/gitea
+            - name: GITEA_CUSTOM
+              value: /data/gitea/custom
+            - name: GITEA_APP_INI
+              value: /data/gitea/conf/app.ini
+            - name: HOME
+              value: /data/git
+            - name: SSH_PORT
+              value: "22"
+            - name: SSH_LISTEN_PORT
+              value: "2222"
+            - name: GITEA__database__DB_TYPE
+              value: postgres
+            - name: GITEA__database__HOST
+              value: postgres:5432
+            - name: GITEA__database__NAME
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_DB }
+            - name: GITEA__database__USER
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_USER }
+            - name: GITEA__database__PASSWD
+              valueFrom:
+                secretKeyRef: { name: postgres-credentials, key: POSTGRES_PASSWORD }
+            - name: GITEA__security__INSTALL_LOCK
+              value: "true"
+            - name: GITEA__service__DISABLE_REGISTRATION
+              value: "true"
+            - name: GITEA__actions__ENABLED
+              value: "true"
+            - name: GITEA__webhook__ALLOWED_HOST_LIST
+              value: "*"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          readinessProbe:
+            httpGet:
+              path: /api/healthz
+              port: 3000
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/healthz
+              port: 3000
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 200m
+              memory: 256Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: gitea-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gitea
+  namespace: ai-edu
+spec:
+  selector:
+    app: gitea
+  ports:
+    - name: http
+      port: 3000
+      targetPort: 3000
+    - name: ssh
+      port: 22
+      targetPort: 2222
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gitea
+  namespace: ai-edu
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: git.class2301.edu.cn
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: gitea
+                port:
+                  number: 3000

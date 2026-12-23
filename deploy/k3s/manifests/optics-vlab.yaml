@@ -1,0 +1,92 @@
+# k3s 应用层：optics-vlab 虚拟仿真实验服务（与 Compose 中 optics-vlab 共用镜像）
+# 命名空间启用 Pod Security Admission restricted，Pod 显式声明受限安全上下文。
+# 镜像来源：docker save ai-edu/optics-vlab:1.0.0 | sudo k3s ctr images import -
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: optics-vlab
+  namespace: ai-edu
+  labels:
+    app: optics-vlab
+spec:
+  replicas: 1
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app: optics-vlab
+  template:
+    metadata:
+      labels:
+        app: optics-vlab
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8090"
+        prometheus.io/path: "/metrics"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        # Dockerfile.optics-vlab 中 useradd --uid 10002 vlab
+        runAsUser: 10002
+        runAsGroup: 10002
+        fsGroup: 10002
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: optics-vlab
+          image: ai-edu/optics-vlab:1.0.0
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8090
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 3
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 10
+            periodSeconds: 15
+            timeoutSeconds: 3
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 300m
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: optics-vlab
+  namespace: ai-edu
+  labels:
+    app: optics-vlab
+spec:
+  selector:
+    app: optics-vlab
+  ports:
+    - name: http
+      port: 8090
+      targetPort: 8090

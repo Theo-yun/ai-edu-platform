@@ -1,0 +1,18 @@
+[project]
+name = "ai-edu-platform"
+version = "1.0.0"
+description = "教学智能体平台：代码托管、持续集成、自动测评与容器化运维"
+requires-python = ">=3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B"]
+ignore = ["E501"]

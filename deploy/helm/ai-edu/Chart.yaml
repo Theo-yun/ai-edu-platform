@@ -1,0 +1,6 @@
+apiVersion: v2
+name: ai-edu
+description: AI_EDU 教学智能体平台（在线考试、Webhook 采集、自动测评接入）
+type: application
+version: 1.0.0
+appVersion: "1.0.0"

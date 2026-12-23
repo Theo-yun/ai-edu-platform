@@ -1,0 +1,837 @@
+"""HTTP 接口端到端测试：真实起服务、真实走 socket，覆盖认证、CSRF 与 RBAC 数据范围。"""
+
+import json
+import threading
+import urllib.error
+import urllib.request
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+from conftest import WEBHOOK_SECRET, commit, push_payload, sign, workflow_run_payload
+
+from packages.adapters.gitea import GiteaAdapter
+from packages.ai_edu import auth as auth_service
+from packages.ai_edu.server import create_server
+from packages.ai_edu.signals import materialize
+
+PASSWORDS = {
+    "admin": "Admin@2026pass",
+    "teacher": "Teach@2026pass",
+    "alice": "Alice@2026pass",
+    "bob": "Bob@2026pass1",
+}
+
+
+@pytest.fixture()
+def live(db, monkeypatch):
+    monkeypatch.setenv("AI_EDU_WEBHOOK_SECRET", WEBHOOK_SECRET)
+    monkeypatch.delenv("GITEA_OAUTH_CLIENT_ID", raising=False)
+    monkeypatch.delenv("GITEA_OAUTH_CLIENT_SECRET", raising=False)
+    db.execute(
+        "INSERT INTO exam_questions (question_id, exam_id, prompt, answer_key, points) VALUES (?, ?, ?, ?, ?)",
+        ["q1", "midterm-2026", "1+1=?", "2", 40],
+    )
+    db.execute(
+        "INSERT INTO exam_questions (question_id, exam_id, prompt, answer_key, points) VALUES (?, ?, ?, ?, ?)",
+        ["q2", "midterm-2026", "TCP 三次握手第二个报文是?", "SYN-ACK", 60],
+    )
+    auth_service.create_user(
+        db, "admin", PASSWORDS["admin"], "admin", display_name="系统管理员", email="admin@stu.edu.cn", actor="system"
+    )
+    auth_service.create_user(
+        db, "teacher", PASSWORDS["teacher"], "teacher", display_name="任课教师", email="teacher@stu.edu.cn", actor="system"
+    )
+    auth_service.create_user(
+        db,
+        "alice",
+        PASSWORDS["alice"],
+        "student",
+        email="alice@stu.edu.cn",
+        display_name="爱丽丝",
+        student_no="2328921001",
+        account="alice",
+        actor="system",
+    )
+    auth_service.create_user(
+        db,
+        "bob",
+        PASSWORDS["bob"],
+        "student",
+        email="bob@stu.edu.cn",
+        display_name="鲍勃",
+        student_no="2328921002",
+        account="bob",
+        actor="system",
+    )
+    server = create_server("127.0.0.1", 0, db=db, adapter_factory=lambda d: GiteaAdapter(d, WEBHOOK_SECRET))
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_address[1]}"
+    sessions = {name: _login(base, name, pwd) for name, pwd in PASSWORDS.items()}
+    yield {"base": base, "db": db, "sessions": sessions}
+    server.shutdown()
+    server.server_close()
+
+
+def _request_full(url, method="GET", data=None, headers=None):
+    body = json.dumps(data).encode("utf-8") if data is not None else None
+    req = urllib.request.Request(
+        url, data=body, method=method, headers={"Content-Type": "application/json", **(headers or {})}
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            return resp.status, resp.read().decode("utf-8"), resp.headers
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8"), exc.headers
+
+
+def _request(url, method="GET", data=None, headers=None):
+    code, text, _ = _request_full(url, method, data, headers)
+    return code, text
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _request_noredirect(url, method="GET", data=None, headers=None):
+    body = json.dumps(data).encode("utf-8") if data is not None else None
+    req = urllib.request.Request(
+        url, data=body, method=method, headers={"Content-Type": "application/json", **(headers or {})}
+    )
+    try:
+        with _NO_REDIRECT_OPENER.open(req, timeout=5) as resp:
+            return resp.status, resp.read().decode("utf-8"), resp.headers
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode("utf-8"), exc.headers
+
+
+def _login(base, username, password):
+    code, text, headers = _request_full(
+        base + "/api/v1/auth/login", method="POST", data={"username": username, "password": password}
+    )
+    assert code == 200, f"login failed for {username}: {code} {text}"
+    data = json.loads(text)
+    set_cookie = headers.get("Set-Cookie") or ""
+    cookie = set_cookie.split(";", 1)[0]
+    assert cookie.startswith("ai_edu_session=")
+    assert "HttpOnly" in set_cookie and "SameSite=Lax" in set_cookie
+    return {
+        "cookie": cookie,
+        "csrf": data["csrf_token"],
+        "headers": {"Cookie": cookie, "X-CSRF-Token": data["csrf_token"]},
+        "data": data,
+        "user": data["user"],
+    }
+
+
+def _cookie_only(headers):
+    return {"Cookie": headers["Cookie"]}
+
+
+def _deliver(base, event, payload, delivery):
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    code, _ = _request(
+        base + "/webhooks/gitea",
+        method="POST",
+        data=payload,
+        headers={"X-Gitea-Event": event, "X-Gitea-Delivery": delivery, "X-Gitea-Signature": sign(body)},
+    )
+    return code
+
+
+def test_health_ready_metrics(live):
+    base = live["base"]
+    code, text = _request(base + "/healthz")
+    assert code == 200 and json.loads(text)["status"] == "ok"
+    code, text = _request(base + "/readyz")
+    assert code == 200 and json.loads(text)["status"] == "ready"
+    code, text = _request(base + "/metrics")
+    assert code == 200 and "ai_edu_http_requests_total" in text and "ai_edu_http_request_duration_seconds_bucket" in text
+    code, text = _request(base + "/portal/")
+    assert code == 200 and "<!doctype html>" in text.lower()
+    code, text = _request(base + "/portal/assets/app.js")
+    assert code == 200 and "AI_EDU" in text
+
+
+def test_auth_required_login_session_csrf_and_lockout(live):
+    base, db = live["base"], live["db"]
+    admin = live["sessions"]["admin"]
+    protected = [
+        "/api/v1/overview",
+        "/api/v1/ops",
+        "/api/v1/signals",
+        "/api/v1/events",
+        "/api/v1/repos",
+        "/api/v1/repos/class-2301/project-a",
+        "/api/v1/accounts",
+        "/api/v1/accounts/alice",
+        "/api/v1/assessments",
+        "/api/v1/exams/midterm-2026/questions",
+        "/api/v1/users",
+        "/api/v1/audit",
+    ]
+    for path in protected:
+        code, _ = _request(base + path)
+        assert code == 401, path
+    code, _ = _request(base + "/api/v1/assessments", method="POST", data={"assessment_id": "x"})
+    assert code == 401
+
+    code, text = _request(base + "/api/v1/auth/me")
+    assert code == 200 and json.loads(text)["authenticated"] is False
+    code, text = _request(base + "/api/v1/auth/config")
+    assert code == 200
+    config = json.loads(text)
+    assert config["local_login_enabled"] is True and config["gitea_oauth_enabled"] is False
+    assert {r["role"] for r in config["roles"]} == {"student", "teacher", "admin"}
+    assert "assessments.write" in config["permission_catalog"]
+
+    # 错误口令：第 5 次失败触发锁定，第 6 次即使口令正确也返回 429 + Retry-After
+    for _ in range(4):
+        code, _ = _request(
+            base + "/api/v1/auth/login", method="POST", data={"username": "bob", "password": "Wrong@123456"}
+        )
+        assert code == 401
+    code, _ = _request(base + "/api/v1/auth/login", method="POST", data={"username": "bob", "password": "Wrong@123456"})
+    assert code == 401
+    code, text, headers = _request_full(
+        base + "/api/v1/auth/login", method="POST", data={"username": "bob", "password": PASSWORDS["bob"]}
+    )
+    assert code == 429 and "retry_after" in json.loads(text)
+    assert int(headers.get("Retry-After") or 0) > 0
+    # 其他账号不受影响；错误口令信息不区分账号是否存在/口令错误
+    code, text = _request(base + "/api/v1/auth/login", method="POST", data={"username": "alice", "password": "Wrong@123456"})
+    wrong_error = json.loads(text)["error"]
+    assert code == 401
+    code, text = _request(base + "/api/v1/auth/login", method="POST", data={"username": "nobody", "password": "Wrong@123456"})
+    assert code == 401 and json.loads(text)["error"] == wrong_error
+
+    # 登录态 /auth/me 返回权限与 CSRF
+    code, text = _request(base + "/api/v1/auth/me", headers=_cookie_only(admin["headers"]))
+    me = json.loads(text)
+    assert code == 200 and me["authenticated"] is True and me["user"]["role"] == "admin"
+    assert "audit.read" in me["permissions"] and me["csrf_token"] == admin["csrf"]
+    assert "password_hash" not in text and "password_salt" not in text
+
+    # 写请求缺 CSRF → 403，带错误令牌 → 403，带正确令牌 → 200
+    code, _ = _request(base + "/api/v1/auth/logout", method="POST", headers=_cookie_only(admin["headers"]))
+    assert code == 403
+    code, _ = _request(
+        base + "/api/v1/auth/logout", method="POST", headers={"Cookie": admin["cookie"], "X-CSRF-Token": "wrong"}
+    )
+    assert code == 403
+    code, _ = _request(base + "/api/v1/auth/logout", method="POST", headers=admin["headers"])
+    assert code == 200
+    code, text = _request(base + "/api/v1/auth/me", headers=_cookie_only(admin["headers"]))
+    assert code == 200 and json.loads(text)["authenticated"] is False
+    code, _ = _request(base + "/api/v1/overview", headers=_cookie_only(admin["headers"]))
+    assert code == 401
+
+    # 审计：失败登录留痕且不记录明文口令
+    login2 = _login(base, "admin", PASSWORDS["admin"])
+    code, text = _request(base + "/api/v1/audit?action=auth.login_failed&limit=20", headers=login2["headers"])
+    assert code == 200
+    audit_rows = json.loads(text)["items"]
+    assert any(r["action"] == "auth.login_failed" and r["actor"] == "bob" for r in audit_rows)
+    assert any(r["action"] == "auth.login_failed" and r["actor"] == "alice" for r in audit_rows)
+    assert "Wrong@123456" not in text and PASSWORDS["bob"] not in text
+    assert db.query_one("SELECT COUNT(*) AS c FROM audit_log WHERE action = 'auth.logout'")["c"] >= 1
+
+
+def test_webhook_to_signal_end_to_end(live):
+    base, db = live["base"], live["db"]
+    admin = live["sessions"]["admin"]["headers"]
+    payload = push_payload([commit("e2e1", "alice@stu.edu.cn")])
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    code, text = _request(
+        base + "/webhooks/gitea",
+        method="POST",
+        data=payload,
+        headers={"X-Gitea-Event": "push", "X-Gitea-Delivery": "d1", "X-Gitea-Signature": sign(body)},
+    )
+    assert code == 202 and json.loads(text)["inserted"] == 1
+    # 重复投递（不同 delivery id）不产生重复事件
+    code, text = _request(
+        base + "/webhooks/gitea",
+        method="POST",
+        data=payload,
+        headers={"X-Gitea-Event": "push", "X-Gitea-Delivery": "d2", "X-Gitea-Signature": sign(body)},
+    )
+    assert code == 202 and json.loads(text)["duplicates"] == 1
+    # 错误签名
+    code, _ = _request(
+        base + "/webhooks/gitea",
+        method="POST",
+        data=payload,
+        headers={"X-Gitea-Event": "push", "X-Gitea-Signature": "deadbeef"},
+    )
+    assert code == 401
+
+    materialize(db)
+    code, text = _request(base + "/api/v1/signals?type=code_commit&account=alice", headers=admin)
+    assert code == 200
+    data = json.loads(text)
+    assert data["count"] == 1 and data["items"][0]["payload"]["sha"] == "e2e1"
+
+    code, text = _request(base + "/metrics")
+    assert 'ai_edu_webhook_deliveries_total{result="accepted"}' in text
+    assert 'ai_edu_webhook_deliveries_total{result="bad_signature"}' in text
+
+
+def test_exam_submit_and_assessment_verdict(live):
+    base = live["base"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    alice = live["sessions"]["alice"]["headers"]
+    code, text = _request(base + "/api/v1/exams/midterm-2026/questions", headers=alice)
+    assert code == 200 and len(json.loads(text)["questions"]) == 2
+
+    code, text = _request(
+        base + "/api/v1/exams/midterm-2026/submit",
+        method="POST",
+        headers=alice,
+        data={"student_no": "2328921001", "answers": {"q1": "2", "q2": "syn-ack"}},
+    )
+    assert code == 201
+    result = json.loads(text)
+    assert result["score"] == 100 and result["max_score"] == 100
+    assert [r["correct"] for r in result["results"]] == [True, True]
+    assert all(r["earned"] == r["points"] for r in result["results"])
+
+    code, text = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={
+            "assessment_id": "as-001",
+            "account": "alice",
+            "assignment": "lab1",
+            "repo": "class-2301/project-a",
+            "commit_sha": "e2e1",
+            "runs": [
+                {"status": "passed", "exit_code": 0, "duration_ms": 800},
+                {"status": "passed", "exit_code": 0, "duration_ms": 820},
+            ],
+        },
+    )
+    assert code == 201 and json.loads(text)["verdict"] == "PASS"
+    # 幂等：同一 assessment_id 重复写入返回原结论
+    code, text = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={"assessment_id": "as-001", "runs": [{"status": "failed", "exit_code": 1}, {"status": "failed", "exit_code": 1}]},
+    )
+    assert code == 201 and json.loads(text)["verdict"] == "PASS"
+
+    code, text = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={"assessment_id": "as-002", "runs": [{"status": "passed"}, {"status": "timeout"}], "env_ok": True},
+    )
+    assert code == 201
+    body = json.loads(text)
+    assert body["verdict"] == "UNDETERMINED" and body["detail"]["manual_review"] is True
+
+    code, text = _request(base + "/api/v1/assessments/as-002", headers=teacher)
+    assert code == 200 and json.loads(text)["verdict"] == "UNDETERMINED"
+
+    code, text = _request(base + "/metrics")
+    assert 'ai_edu_assessments_total{verdict="UNDETERMINED"}' in text
+    assert 'ai_edu_exam_submissions_total{exam_id="midterm-2026"}' in text
+
+
+def test_overview_events_repos_and_assessment_list(live):
+    """前端平台依赖的只读聚合接口：总览、事件流、仓库、测评列表（GET/POST 同路径）。"""
+    base, db = live["base"], live["db"]
+    admin = live["sessions"]["admin"]["headers"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    code = _deliver(base, "push", push_payload([commit("ov1", "alice@stu.edu.cn")]), "ov-d1")
+    assert code == 202
+    materialize(db)
+    code, _ = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={"assessment_id": "ov-as-1", "account": "alice", "runs": [{"status": "passed"}, {"status": "passed"}]},
+    )
+    assert code == 201
+
+    code, text = _request(base + "/api/v1/overview", headers=admin)
+    assert code == 200
+    data = json.loads(text)
+    counts = data["counts"]
+    assert counts["events"] == 1 and counts["signals"] == 1 and counts["assessments"] == 1
+    assert counts["identities"] == 2 and counts["exam_questions"] == 2
+    assert data["scope"] == {"account": None, "personal": False}
+    assert data["signal_types"] == [{"signal_type": "code_commit", "count": 1}]
+    assert data["verdicts"] == [{"verdict": "PASS", "count": 1}]
+    assert data["repos"][0]["repo"] == "class-2301/project-a" and data["repos"][0]["commits"] == 1
+    assert data["accounts"][0]["account"] == "alice" and data["accounts"][0]["display_name"] == "爱丽丝"
+    assert len(data["recent_signals"]) == 1 and len(data["recent_assessments"]) == 1
+    # 最近 14 天趋势：按日期升序、缺日补 0，最后一天为 UTC 今天
+    from datetime import datetime, timezone
+
+    daily = data["daily_activity"]
+    assert len(daily) == 14
+    assert daily[-1]["date"] == datetime.now(timezone.utc).date().isoformat()
+    assert all(d["code_commit"] >= 0 and d["build_test"] >= 0 for d in daily)
+
+    # 历史回填事件（发生时间与入库时间相差数月）不计入实时入库延迟样本
+    code, text = _request(base + "/api/v1/ops", headers=admin)
+    assert code == 200
+    ops = json.loads(text)
+    assert ops["db_backend"] == "sqlite"
+    assert ops["event_types"] == [{"event_type": "commit.pushed", "count": 1}]
+    assert ops["ingest_lag"]["samples"] == 0
+    assert ops["uptime_seconds"] is not None
+    # 模拟一次实时入库事件（occurred_at 与 ingested_at 对齐）后应有 1 个延迟样本
+    db.execute("UPDATE events SET occurred_at = ingested_at")
+    code, text = _request(base + "/api/v1/ops", headers=admin)
+    ops = json.loads(text)
+    assert ops["ingest_lag"]["samples"] == 1 and ops["ingest_lag"]["avg_seconds"] == 0.0
+
+    code, text = _request(base + "/api/v1/events?type=commit.pushed&account=alice@stu.edu.cn", headers=admin)
+    assert code == 200
+    events = json.loads(text)
+    assert events["count"] == 1 and events["items"][0]["payload"]["ref"] == "refs/heads/main"
+
+    code, text = _request(base + "/api/v1/assessments?verdict=PASS&account=alice", headers=admin)
+    assert code == 200 and json.loads(text)["count"] == 1
+
+    code, text = _request(base + "/api/v1/repos", headers=admin)
+    assert code == 200 and json.loads(text)["items"][0]["builds"] == 0
+
+    code, _ = _request(base + "/api/v1/events?limit=abc", headers=admin)
+    assert code == 400
+
+
+def test_drilldown_filters_and_detail_endpoints(live):
+    """下钻闭环：列表过滤参数（repo/date/event）、仓库详情、账号列表与账号详情。"""
+    base, db = live["base"], live["db"]
+    admin = live["sessions"]["admin"]["headers"]
+    teacher = live["sessions"]["teacher"]["headers"]
+
+    assert _deliver(base, "push", push_payload([commit("a1", "alice@stu.edu.cn")], repo="class-2301/project-a"), "d-push-a") == 202
+    assert _deliver(base, "push", push_payload([commit("b1", "bob@stu.edu.cn")], repo="class-2301/project-b"), "d-push-b") == 202
+    assert (
+        _deliver(
+            base,
+            "workflow_run",
+            workflow_run_payload(run_id=501, repo="class-2301/project-a", conclusion="success", sha="a1"),
+            "d-ci-a",
+        )
+        == 202
+    )
+    materialize(db)
+    code, _ = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={"assessment_id": "dd-pass", "account": "alice", "assignment": "lab1", "repo": "class-2301/project-a",
+              "runs": [{"status": "passed"}, {"status": "passed"}]},
+    )
+    assert code == 201
+    code, _ = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={"assessment_id": "dd-fail", "account": "bob", "assignment": "lab2", "repo": "class-2301/project-b",
+              "runs": [{"status": "failed", "exit_code": 1, "failure_signature": "x"},
+                       {"status": "failed", "exit_code": 1, "failure_signature": "x"}]},
+    )
+    assert code == 201
+
+    # 信号过滤：仓库 / 日期 / 来源事件
+    code, text = _request(base + "/api/v1/signals?repo=class-2301/project-a", headers=admin)
+    assert code == 200
+    repo_signals = json.loads(text)["items"]
+    assert len(repo_signals) == 2 and all(s["repo"] == "class-2301/project-a" for s in repo_signals)
+    day = repo_signals[0]["occurred_at"][:10]
+    code, text = _request(base + f"/api/v1/signals?date={day}", headers=admin)
+    assert code == 200 and json.loads(text)["count"] == 3
+    source_event = repo_signals[0]["source_event_id"]
+    code, text = _request(base + f"/api/v1/signals?event={source_event}", headers=admin)
+    assert code == 200 and json.loads(text)["count"] == 1
+    code, _ = _request(base + "/api/v1/signals?date=2026/04/01", headers=admin)
+    assert code == 400
+
+    # 事件过滤：仓库 / 单条事件
+    code, text = _request(base + "/api/v1/events?repo=class-2301/project-b", headers=admin)
+    assert code == 200 and json.loads(text)["count"] == 1
+    ev_id = json.loads(text)["items"][0]["event_id"]
+    code, text = _request(base + f"/api/v1/events?event={ev_id}", headers=admin)
+    assert code == 200 and json.loads(text)["count"] == 1
+
+    # 测评过滤：仓库
+    code, text = _request(base + "/api/v1/assessments?repo=class-2301/project-b", headers=admin)
+    assert code == 200 and json.loads(text)["count"] == 1 and json.loads(text)["items"][0]["verdict"] == "FAIL"
+
+    # 仓库详情
+    code, text = _request(base + "/api/v1/repos/class-2301/project-a", headers=admin)
+    assert code == 200
+    repo = json.loads(text)
+    assert repo["counts"] == {"signals": 2, "commits": 1, "builds": 1, "contributors": 1, "assessments": 1}
+    assert repo["ci"]["success_rate"] == 100.0 and repo["ci"]["total"] == 1
+    assert repo["ci"]["conclusions"] == [{"conclusion": "success", "count": 1}]
+    assert repo["contributors"][0]["account"] == "alice"
+    assert len(repo["recent_commits"]) == 1 and len(repo["recent_builds"]) == 1
+    assert repo["recent_assessments"][0]["assessment_id"] == "dd-pass"
+    assert len(repo["daily_activity"]) == 14
+    assert repo["verdicts"] == [{"verdict": "PASS", "count": 1}]
+    code, _ = _request(base + "/api/v1/repos/class-2301/missing", headers=admin)
+    assert code == 404
+
+    # 账号列表（含实名、统计与测评数）
+    code, text = _request(base + "/api/v1/accounts", headers=admin)
+    assert code == 200
+    accounts = {a["account"]: a for a in json.loads(text)["items"]}
+    assert accounts["alice"]["display_name"] == "爱丽丝" and accounts["alice"]["student_no"] == "2328921001"
+    assert accounts["alice"]["signals"] == 2 and accounts["alice"]["commits"] == 1 and accounts["alice"]["builds"] == 1
+    assert accounts["alice"]["assessments"] == 1 and accounts["alice"]["repos"] == 1
+    assert accounts["bob"]["signals"] == 1 and accounts["bob"]["assessments"] == 1
+
+    # 账号详情
+    code, text = _request(base + "/api/v1/accounts/alice", headers=admin)
+    assert code == 200
+    account = json.loads(text)
+    assert account["identity"]["display_name"] == "爱丽丝" and account["identity"]["email"] == "alice@stu.edu.cn"
+    assert account["counts"]["signals"] == 2 and account["counts"]["assessments"] == 1 and account["counts"]["repos"] == 1
+    assert account["repos"][0]["repo"] == "class-2301/project-a"
+    assert account["recent_assessments"][0]["assessment_id"] == "dd-pass"
+    assert account["verdicts"] == [{"verdict": "PASS", "count": 1}]
+    assert len(account["daily_activity"]) == 14 and len(account["recent_signals"]) == 2
+    # 无信号但已实名的账号也可下钻（bob 有信号；carol 未注册 → 404）
+    code, _ = _request(base + "/api/v1/accounts/nobody", headers=admin)
+    assert code == 404
+
+
+def test_student_scope_teacher_access_and_permission_denials(live):
+    base, db = live["base"], live["db"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    alice = live["sessions"]["alice"]
+    assert _deliver(base, "push", push_payload([commit("sa1", "alice@stu.edu.cn")], repo="class-2301/project-a"), "s-a") == 202
+    assert _deliver(base, "push", push_payload([commit("sb1", "bob@stu.edu.cn")], repo="class-2301/project-b"), "s-b") == 202
+    materialize(db)
+    code, _ = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={"assessment_id": "alice-pass", "account": "alice", "repo": "class-2301/project-a",
+              "runs": [{"status": "passed"}, {"status": "passed"}]},
+    )
+    assert code == 201
+    code, _ = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={"assessment_id": "bob-fail", "account": "bob", "repo": "class-2301/project-b",
+              "runs": [{"status": "failed", "exit_code": 1}, {"status": "failed", "exit_code": 1}]},
+    )
+    assert code == 201
+
+    ah = alice["headers"]
+    # 学生总览：仅本人范围
+    code, text = _request(base + "/api/v1/overview", headers=ah)
+    overview = json.loads(text)
+    assert code == 200 and overview["scope"] == {"account": "alice", "personal": True}
+    assert overview["counts"]["signals"] == 1 and overview["counts"]["assessments"] == 1
+    assert [r["repo"] for r in overview["repos"]] == ["class-2301/project-a"]
+    assert [a["account"] for a in overview["accounts"]] == ["alice"]
+    assert all(s["account"] == "alice" for s in overview["recent_signals"])
+
+    # 列表与详情：访问他人数据一律 403
+    code, text = _request(base + "/api/v1/signals", headers=ah)
+    assert code == 200 and json.loads(text)["count"] == 1 and json.loads(text)["items"][0]["account"] == "alice"
+    for path in [
+        "/api/v1/signals?account=bob",
+        "/api/v1/events?account=bob",
+        "/api/v1/assessments?account=bob",
+        "/api/v1/accounts/bob",
+        "/api/v1/repos/class-2301/project-b",
+        "/api/v1/assessments/bob-fail",
+        "/api/v1/ops",
+        "/api/v1/users",
+        "/api/v1/audit",
+    ]:
+        code, _ = _request(base + path, headers=ah)
+        assert code == 403, path
+    code, _ = _request(base + "/api/v1/assessments", method="POST", headers=ah, data={"assessment_id": "student-write"})
+    assert code == 403
+    code, text = _request(base + "/api/v1/accounts", headers=ah)
+    assert code == 200 and [a["account"] for a in json.loads(text)["items"]] == ["alice"]
+    code, text = _request(base + "/api/v1/repos", headers=ah)
+    assert code == 200 and [r["repo"] for r in json.loads(text)["items"]] == ["class-2301/project-a"]
+    code, text = _request(base + "/api/v1/accounts/alice", headers=ah)
+    assert code == 200 and json.loads(text)["account"] == "alice"
+    code, text = _request(base + "/api/v1/repos/class-2301/project-a", headers=ah)
+    repo = json.loads(text)
+    assert code == 200 and repo["counts"]["signals"] == 1 and [c["account"] for c in repo["contributors"]] == ["alice"]
+    code, text = _request(base + "/api/v1/assessments/alice-pass", headers=ah)
+    assert code == 200 and json.loads(text)["account"] == "alice"
+
+    # 考试：缺 CSRF 403；冒用他人学号 403；本人提交 201 且学号取自会话
+    code, _ = _request(
+        base + "/api/v1/exams/midterm-2026/submit",
+        method="POST",
+        headers=_cookie_only(ah),
+        data={"student_no": "2328921001", "answers": {"q1": "2", "q2": "SYN-ACK"}},
+    )
+    assert code == 403
+    code, _ = _request(
+        base + "/api/v1/exams/midterm-2026/submit",
+        method="POST",
+        headers=ah,
+        data={"student_no": "2328921002", "answers": {"q1": "2", "q2": "SYN-ACK"}},
+    )
+    assert code == 403
+    code, text = _request(
+        base + "/api/v1/exams/midterm-2026/submit",
+        method="POST",
+        headers=ah,
+        data={"answers": {"q1": "2", "q2": "SYN-ACK"}},
+    )
+    assert code == 201
+    result = json.loads(text)
+    assert result["student_no"] == "2328921001" and result["score"] == 100
+
+    # 教师：可看全班、可写测评，但用户管理与审计仍为 403
+    code, text = _request(base + "/api/v1/overview", headers=teacher)
+    assert code == 200 and json.loads(text)["scope"]["personal"] is False
+    code, text = _request(base + "/api/v1/accounts", headers=teacher)
+    assert code == 200 and len(json.loads(text)["items"]) == 2
+    code, _ = _request(base + "/api/v1/ops", headers=teacher)
+    assert code == 200
+    for path in ["/api/v1/users", "/api/v1/audit"]:
+        code, _ = _request(base + path, headers=teacher)
+        assert code == 403
+    code, _ = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=_cookie_only(teacher),
+        data={"assessment_id": "t-no-csrf", "runs": [{"status": "passed"}]},
+    )
+    assert code == 403
+    code, _ = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={"assessment_id": "t-pass", "account": "alice", "runs": [{"status": "passed"}, {"status": "passed"}]},
+    )
+    assert code == 201
+
+    # 业务写操作与越权尝试同样进入审计
+    code, text = _request(
+        base + "/api/v1/audit?actor=teacher&limit=20",
+        headers=live["sessions"]["admin"]["headers"],
+    )
+    teacher_actions = {item["action"] for item in json.loads(text)["items"]}
+    assert code == 200 and "assessment.create" in teacher_actions
+    code, text = _request(
+        base + "/api/v1/audit?actor=alice&limit=20",
+        headers=live["sessions"]["admin"]["headers"],
+    )
+    alice_actions = {item["action"] for item in json.loads(text)["items"]}
+    assert code == 200 and "exam.submit" in alice_actions
+
+
+def test_admin_user_management_password_and_audit(live):
+    base = live["base"]
+    admin = live["sessions"]["admin"]
+    ah = admin["headers"]
+    code, text = _request(base + "/api/v1/users", headers=ah)
+    assert code == 200
+    users = json.loads(text)["items"]
+    assert {u["username"] for u in users} == {"admin", "teacher", "alice", "bob"}
+    assert all("password_hash" not in u and "password_salt" not in u for u in users)
+    assert {r["role"] for r in json.loads(text)["roles"]} == {"student", "teacher", "admin"}
+
+    # 新建用户：校验用户名唯一、角色与口令强度
+    payload = {"username": "carol", "password": "Carol@2026pass", "role": "student",
+               "display_name": "苏然", "email": "carol@stu.edu.cn", "student_no": "2328921003"}
+    code, text = _request(base + "/api/v1/users", method="POST", headers=ah, data=payload)
+    assert code == 201
+    carol = json.loads(text)
+    assert carol["role"] == "student" and carol["account"] == "carol" and carol["auth_source"] == "local"
+    code, _ = _request(base + "/api/v1/users", method="POST", headers=ah, data=payload)
+    assert code == 400
+    code, _ = _request(base + "/api/v1/users", method="POST", headers=ah,
+                       data={"username": "weakuser", "password": "short", "role": "student"})
+    assert code == 400
+    code, _ = _request(base + "/api/v1/users", method="POST", headers=ah,
+                       data={"username": "badrole", "password": "BadRole@2026", "role": "root"})
+    assert code == 400
+    code, _ = _request(base + "/api/v1/users", method="POST", headers=ah,
+                       data={"username": "dupaccount", "password": "DupAcct@2026", "role": "student", "account": "alice"})
+    assert code == 400
+
+    # 新用户登录后可访问自身数据；角色变更会吊销旧会话，重新登录后权限生效
+    carol_session = _login(base, "carol", "Carol@2026pass")
+    assert carol_session["user"]["role"] == "student"
+    assert "assessments.write" not in carol_session["data"]["permissions"]
+    code, _ = _request(
+        base + "/api/v1/users/carol",
+        method="PATCH",
+        headers=ah,
+        data={"display_name": "苏然老师", "role": "teacher"},
+    )
+    assert code == 200
+    code, text = _request(base + "/api/v1/auth/me", headers=_cookie_only(carol_session["headers"]))
+    assert code == 200 and json.loads(text)["authenticated"] is False
+    code, _ = _request(base + "/api/v1/overview", headers=carol_session["headers"])
+    assert code == 401
+    carol_session = _login(base, "carol", "Carol@2026pass")
+    assert carol_session["user"]["role"] == "teacher" and carol_session["user"]["display_name"] == "苏然老师"
+    code, _ = _request(base + "/api/v1/ops", headers=carol_session["headers"])
+    assert code == 200
+
+    # 停用后无法登录，已有会话失效
+    code, text = _request(base + "/api/v1/users/carol", method="PATCH", headers=ah, data={"active": False})
+    assert code == 200 and json.loads(text)["active"] is False
+    code, _ = _request(base + "/api/v1/auth/login", method="POST", data={"username": "carol", "password": "Carol@2026pass"})
+    assert code == 403
+    code, _ = _request(base + "/api/v1/overview", headers=carol_session["headers"])
+    assert code == 401
+
+    # 管理员重置口令：旧会话与旧口令失效
+    code, _ = _request(
+        base + "/api/v1/users/bob/password", method="POST", headers=ah, data={"new_password": "BobNew@2026x"}
+    )
+    assert code == 200
+    code, _ = _request(base + "/api/v1/overview", headers=live["sessions"]["bob"]["headers"])
+    assert code == 401
+    code, _ = _request(base + "/api/v1/auth/login", method="POST", data={"username": "bob", "password": PASSWORDS["bob"]})
+    assert code == 401
+    bob_new = _login(base, "bob", "BobNew@2026x")
+    assert bob_new["user"]["username"] == "bob"
+
+    # 管理员不能停用/降级自己（且系统至少保留一个启用管理员）
+    code, _ = _request(base + "/api/v1/users/admin", method="PATCH", headers=ah, data={"active": False})
+    assert code == 400
+    code, _ = _request(base + "/api/v1/users/admin", method="PATCH", headers=ah, data={"role": "teacher"})
+    assert code == 400
+
+    # 本人改密：校验当前口令、新口令强度，成功后其他设备会话失效
+    alice = _login(base, "alice", PASSWORDS["alice"])
+    code, _ = _request(
+        base + "/api/v1/auth/password",
+        method="POST",
+        headers=alice["headers"],
+        data={"current_password": "Wrong@2026pass", "new_password": "AliceNew@2026x"},
+    )
+    assert code == 401
+    code, _ = _request(
+        base + "/api/v1/auth/password",
+        method="POST",
+        headers=alice["headers"],
+        data={"current_password": PASSWORDS["alice"], "new_password": "short"},
+    )
+    assert code == 400
+    code, _ = _request(
+        base + "/api/v1/auth/password",
+        method="POST",
+        headers=alice["headers"],
+        data={"current_password": PASSWORDS["alice"], "new_password": "AliceNew@2026x"},
+    )
+    assert code == 200
+    # 当前会话保留，旧会话（fixture 登录的那个）失效
+    code, _ = _request(base + "/api/v1/overview", headers=alice["headers"])
+    assert code == 200
+    code, _ = _request(base + "/api/v1/overview", headers=live["sessions"]["alice"]["headers"])
+    assert code == 401
+    code, _ = _request(base + "/api/v1/auth/login", method="POST", data={"username": "alice", "password": PASSWORDS["alice"]})
+    assert code == 401
+    _login(base, "alice", "AliceNew@2026x")
+
+    # 审计日志：动作、结果、操作者过滤；教师无权访问
+    code, text = _request(base + "/api/v1/audit?limit=200", headers=ah)
+    assert code == 200
+    actions = {item["action"] for item in json.loads(text)["items"]}
+    for expected in {
+        "auth.login",
+        "auth.login_failed",
+        "auth.password_change",
+        "user.create",
+        "user.update",
+        "user.password_reset",
+    }:
+        assert expected in actions, expected
+    code, text = _request(base + "/api/v1/audit?action=user&result=ok&actor=admin&limit=50", headers=ah)
+    rows = json.loads(text)["items"]
+    assert code == 200 and rows and all(r["action"].startswith("user.") for r in rows)
+    assert all(r["actor"] == "admin" and r["result"] == "ok" for r in rows)
+    code, text = _request(base + "/api/v1/audit?result=denied&limit=10", headers=ah)
+    assert code == 200 and all(r["result"] == "denied" for r in json.loads(text)["items"])
+    code, _ = _request(base + "/api/v1/audit", headers=live["sessions"]["teacher"]["headers"])
+    assert code == 403
+
+
+def test_gitea_oauth_flow(live, monkeypatch):
+    base = live["base"]
+    code, text = _request(base + "/api/v1/auth/config")
+    assert code == 200 and json.loads(text)["gitea_oauth_enabled"] is False
+    code, _ = _request(base + "/api/v1/auth/gitea/login")
+    assert code == 400
+
+    monkeypatch.setenv("GITEA_OAUTH_CLIENT_ID", "client-123")
+    monkeypatch.setenv("GITEA_OAUTH_CLIENT_SECRET", "secret-456")
+    monkeypatch.setenv("GITEA_BASE_URL", "http://gitea.test")
+    code, text = _request(base + "/api/v1/auth/config")
+    assert code == 200 and json.loads(text)["gitea_oauth_enabled"] is True
+
+    code, _, headers = _request_noredirect(base + "/api/v1/auth/gitea/login?next=/portal/%23/overview")
+    assert code == 302
+    location = headers["Location"]
+    parsed = urlparse(location)
+    assert f"{parsed.scheme}://{parsed.netloc}{parsed.path}" == "http://gitea.test/login/oauth/authorize"
+    query = parse_qs(parsed.query)
+    assert query["client_id"] == ["client-123"] and query["response_type"] == ["code"]
+    assert query["redirect_uri"][0].endswith("/api/v1/auth/gitea/callback")
+    state = query["state"][0]
+
+    monkeypatch.setattr("packages.ai_edu.auth._oauth_post_form", lambda url, form: {"access_token": "tok-1"})
+    monkeypatch.setattr(
+        "packages.ai_edu.auth._oauth_fetch_user",
+        lambda url, token: {"login": "alice", "email": "alice@stu.edu.cn", "full_name": "林晓"},
+    )
+    code, _, headers = _request_noredirect(base + f"/api/v1/auth/gitea/callback?code=abc&state={state}")
+    assert code == 302 and headers["Location"] == "/portal/#/overview"
+    cookie = (headers.get("Set-Cookie") or "").split(";", 1)[0]
+    assert cookie.startswith("ai_edu_session=")
+    code, text = _request(base + "/api/v1/auth/me", headers={"Cookie": cookie})
+    me = json.loads(text)
+    assert code == 200 and me["authenticated"] is True and me["user"]["username"] == "alice"
+    assert me["user"]["role"] == "student"
+
+    # state 一次性：重放返回 400
+    code, _ = _request(base + f"/api/v1/auth/gitea/callback?code=abc&state={state}")
+    assert code == 400
+    # 未映射的 Gitea 账号：403，不自动开通
+    code, _, headers = _request_noredirect(base + "/api/v1/auth/gitea/login")
+    assert code == 302
+    state2 = parse_qs(urlparse(headers["Location"]).query)["state"][0]
+    monkeypatch.setattr(
+        "packages.ai_edu.auth._oauth_fetch_user",
+        lambda url, token: {"login": "ghost", "email": "ghost@stu.edu.cn", "full_name": "未映射"},
+    )
+    code, text = _request(base + f"/api/v1/auth/gitea/callback?code=abc&state={state2}")
+    assert code == 403
+    assert "未映射" in json.loads(text)["error"]
+
+
+def test_audit_log_append_only_triggers(db):
+    auth_service.audit(db, "auth.login", actor="alice", role="student", target="alice", result="ok")
+    before = db.query_one("SELECT COUNT(*) AS n FROM audit_log")["n"]
+    assert before >= 1
+    with pytest.raises(Exception, match="append-only"):
+        db.execute("UPDATE audit_log SET detail = ? WHERE actor = ?", ["tampered", "alice"])
+    with pytest.raises(Exception, match="append-only"):
+        db.execute("DELETE FROM audit_log WHERE actor = ?", ["alice"])
+    after = db.query_one("SELECT COUNT(*) AS n FROM audit_log")["n"]
+    assert after == before
+    row = db.query_one("SELECT detail FROM audit_log WHERE actor = ?", ["alice"])
+    assert row["detail"] is None

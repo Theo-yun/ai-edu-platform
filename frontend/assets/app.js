@@ -1,0 +1,644 @@
+/* AI_EDU 门户应用：登录与会话、角色导航、路由（含下钻路径/查询参数）、面包屑、主题、命令面板、自动刷新 */
+(() => {
+  'use strict';
+
+  const A = window.AIEDU;
+  const esc = A.esc;
+  const icon = A.icon;
+
+  const TOP = { label: '总览', href: '#/overview' };
+  const ROUTES = {
+    overview: { label: '总览', group: '总览', icon: 'overview', title: '平台总览', subtitle: '平台运行状态、事件信号与学习活动一览' },
+    signals: { label: '学习信号', group: '学习数据', icon: 'activity', title: '学习信号', subtitle: '由只追加事件纯函数派生、可追溯、幂等的学习行为信号', parent: TOP },
+    events: { label: '事件流', group: '学习数据', icon: 'stream', title: '事件流', subtitle: '只追加事件表：平台所有学习事实的不可变记录', parent: TOP },
+    accounts: { label: '学习账号', group: '学习数据', icon: 'users', permission: 'accounts.read.all', title: '学习账号', subtitle: '实名账号与学习活动汇总，点击账号进入下钻', parent: TOP },
+    repos: { label: '代码与 CI', group: '教学闭环', icon: 'repo', title: '代码与 CI', subtitle: '仓库活动、持续集成流水线与构建结果', parent: TOP },
+    assessments: { label: '自动测评', group: '教学闭环', icon: 'shield', title: '自动测评', subtitle: '三态判分：PASS / FAIL / UNDETERMINED，判不了转人工', parent: TOP },
+    exam: { label: '在线考试', group: '教学闭环', icon: 'exam', title: '在线考试', subtitle: '从题库获取题目、提交答卷并即时评分', parent: TOP },
+    ops: { label: '运维与监控', group: '平台', icon: 'server', permission: 'ops.read', title: '运维与监控', subtitle: '服务探活、监控告警链路与已实测的运维指标', parent: TOP },
+    users: { label: '用户与权限', group: '平台', icon: 'settings', permission: 'users.manage', title: '用户与权限', subtitle: '账号、角色与访问权限管理（仅管理员）', parent: TOP },
+    audit: { label: '审计日志', group: '平台', icon: 'fileText', permission: 'audit.read', title: '审计日志', subtitle: '登录、用户管理、测评与考试等关键操作的只追加审计记录', parent: TOP },
+    architecture: { label: '架构与验收', group: '平台', icon: 'architecture', title: '架构与验收', subtitle: '系统架构、技术栈与任务书 13 项指标对照', parent: TOP },
+    repo: { label: '仓库详情', hidden: true, icon: 'repo', title: '仓库详情', subtitle: '仓库下钻：CI 结论、贡献者与最近提交 / 构建 / 测评', parent: { label: '代码与 CI', href: '#/repos' } },
+    account: { label: '账号详情', hidden: true, icon: 'user', title: '账号详情', subtitle: '账号下钻：实名信息、活动趋势、仓库与测评记录', parent: { label: '学习账号', href: '#/accounts' } },
+  };
+  const GROUP_ORDER = ['总览', '学习数据', '教学闭环', '平台'];
+  const REFRESH_PAUSE = ['exam', 'assessments', 'repo', 'account', 'users', 'audit'];
+
+  let activeCleanup = null;
+  let renderSeq = 0;
+  let autoTimer = null;
+  let appStarted = false;
+
+  function isEditing() {
+    const el = document.activeElement;
+    return !!(el && ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName));
+  }
+
+  function nowLabel() {
+    const d = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    return `更新于 ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+  }
+
+  // ---------- 登录页 ----------
+  function authError(message, tone = 'error') {
+    const box = document.getElementById('auth-error');
+    if (!box) return;
+    if (!message) {
+      box.hidden = true;
+      box.textContent = '';
+      return;
+    }
+    box.hidden = false;
+    box.textContent = message;
+    box.className = `auth-error ${tone === 'info' ? 'is-info' : ''}`;
+  }
+
+  function showAuth({ message = '' } = {}) {
+    const screen = document.getElementById('auth-screen');
+    const app = document.getElementById('app');
+    if (!screen || !app) return;
+    app.hidden = true;
+    screen.hidden = false;
+    document.title = '登录 · AI_EDU 学习工程平台';
+    const cfg = A.state.authConfig || {};
+    const localEnabled = cfg.local_login_enabled !== false;
+    const oauthEnabled = !!cfg.gitea_oauth_enabled;
+    const form = document.getElementById('auth-form');
+    const divider = document.getElementById('auth-divider');
+    const giteaBtn = document.getElementById('auth-gitea');
+    const hint = document.getElementById('auth-hint');
+    if (form) form.hidden = !localEnabled;
+    if (divider) divider.hidden = !(localEnabled && oauthEnabled);
+    if (giteaBtn) giteaBtn.hidden = !oauthEnabled;
+    const ttl = document.getElementById('auth-ttl');
+    if (ttl) ttl.textContent = String(cfg.session_ttl_hours || 8);
+    if (hint) {
+      hint.textContent = localEnabled
+        ? (cfg.password_policy ? `口令策略：${cfg.password_policy}` : '')
+        : '本地口令登录已关闭，请使用 Gitea 统一认证登录。';
+    }
+    authError(message, message ? 'info' : 'error');
+    setTimeout(() => {
+      const target = localEnabled ? document.getElementById('auth-username') : giteaBtn;
+      if (target && typeof target.focus === 'function') target.focus();
+    }, 30);
+  }
+
+  function enterApp() {
+    const screen = document.getElementById('auth-screen');
+    const app = document.getElementById('app');
+    if (screen) screen.hidden = true;
+    if (app) app.hidden = false;
+    renderUserPanel();
+    renderNav();
+    setAutoRefresh(false);
+    if (!location.hash) history.replaceState(null, '', '#/overview');
+    appStarted = true;
+    renderRoute();
+  }
+
+  async function submitLogin(event) {
+    if (event) event.preventDefault();
+    const form = document.getElementById('auth-form');
+    const btn = document.getElementById('auth-submit');
+    const usernameEl = document.getElementById('auth-username');
+    const passwordEl = document.getElementById('auth-password');
+    const username = (usernameEl.value || '').trim();
+    const password = passwordEl.value || '';
+    if (!username || !password) {
+      authError('请输入用户名和密码');
+      (username ? passwordEl : usernameEl).focus();
+      return;
+    }
+    authError('');
+    if (btn) { btn.disabled = true; btn.textContent = '正在登录…'; }
+    try {
+      const data = await A.api('/api/v1/auth/login', {
+        method: 'POST',
+        body: { username, password },
+        skipAuthHandler: true,
+      });
+      A.setSession(data);
+      if (form) form.reset();
+      enterApp();
+      A.toast(`欢迎，${(data.user && (data.user.display_name || data.user.username)) || username}`);
+    } catch (err) {
+      authError(err && err.message ? err.message : '登录失败，请重试');
+      if (passwordEl) { passwordEl.value = ''; passwordEl.focus(); }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = '登录'; }
+    }
+  }
+
+  async function doLogout() {
+    const user = A.state.user;
+    const label = user ? `${user.display_name || user.username}（${A.roleLabel(user.role)}）` : '';
+    const ok = await A.confirm({
+      title: '退出登录',
+      message: `确定退出当前账号 ${label} 吗？`,
+      okText: '退出登录',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await A.api('/api/v1/auth/logout', { method: 'POST', skipAuthHandler: true });
+    } catch (e) { /* 会话已失效时仍继续清理本地状态 */ }
+    A.clearSession();
+    closeSidebar();
+    if (A.drawer.isOpen()) A.drawer.close();
+    clearInterval(autoTimer);
+    autoTimer = null;
+    showAuth({ message: '已安全退出，请重新登录' });
+  }
+
+  function openPasswordModal() {
+    const user = A.state.user;
+    if (!user) return;
+    if (user.auth_source !== 'local') {
+      A.modal.open(`
+        <div class="confirm-box">
+          <div class="confirm-icon">${icon('lock')}</div>
+          <h3>修改密码</h3>
+          <p>当前账号通过 Gitea 统一认证登录，请在 Gitea 中修改密码。</p>
+          <div class="confirm-actions"><button class="btn btn-primary" type="button" data-modal-close>知道了</button></div>
+        </div>`, { className: 'modal-sm' });
+      return;
+    }
+    A.modal.open(`
+      <form id="pwd-form" class="modal-form" autocomplete="off" novalidate>
+        <div class="modal-form-head">
+          <span class="card-icon">${icon('key')}</span>
+          <div><h3>修改密码</h3><p class="muted small">修改后其他设备上的会话会立即失效</p></div>
+        </div>
+        <input type="text" name="username" value="${esc(user.username)}" autocomplete="username" readonly hidden>
+        <div class="form-field">
+          <label for="pwd-current">当前密码</label>
+          <input id="pwd-current" type="password" autocomplete="current-password" placeholder="输入当前密码" required>
+        </div>
+        <div class="form-field">
+          <label for="pwd-new">新密码</label>
+          <input id="pwd-new" type="password" autocomplete="new-password" placeholder="至少 10 位，含大小写/数字/符号中三类" required>
+        </div>
+        <div class="form-field">
+          <label for="pwd-confirm">确认新密码</label>
+          <input id="pwd-confirm" type="password" autocomplete="new-password" placeholder="再次输入新密码" required>
+        </div>
+        <div id="pwd-error" class="auth-error" hidden></div>
+        <div class="confirm-actions">
+          <button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+          <button class="btn btn-primary" type="submit" id="pwd-submit">确认修改</button>
+        </div>
+      </form>`, { className: 'modal-sm' });
+    const form = document.getElementById('pwd-form');
+    const errBox = document.getElementById('pwd-error');
+    const submit = document.getElementById('pwd-submit');
+    const fail = (msg) => { errBox.hidden = false; errBox.textContent = msg; };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const current = document.getElementById('pwd-current').value;
+      const next = document.getElementById('pwd-new').value;
+      const confirm = document.getElementById('pwd-confirm').value;
+      if (!current || !next) return fail('请填写当前密码与新密码');
+      if (next !== confirm) return fail('两次输入的新密码不一致');
+      errBox.hidden = true;
+      submit.disabled = true;
+      submit.textContent = '正在修改…';
+      try {
+        await A.api('/api/v1/auth/password', { method: 'POST', body: { current_password: current, new_password: next } });
+        A.modal.close();
+        A.toast('密码已修改，其他设备的会话已失效');
+      } catch (err) {
+        fail(err && err.message ? err.message : '修改失败');
+      } finally {
+        submit.disabled = false;
+        submit.textContent = '确认修改';
+      }
+    });
+    setTimeout(() => document.getElementById('pwd-current').focus(), 30);
+  }
+
+  function renderUserPanel() {
+    const panel = document.getElementById('sidebar-user');
+    const user = A.state.user;
+    if (!panel || !user) return;
+    panel.hidden = false;
+    const name = user.display_name || user.username;
+    const avatarEl = document.getElementById('sidebar-avatar');
+    avatarEl.textContent = String(name || '?').trim().slice(0, 1).toUpperCase() || '?';
+    avatarEl.className = `sidebar-avatar role-${user.role}`;
+    document.getElementById('sidebar-username').textContent = name;
+    const roleBits = [A.roleLabel(user.role)];
+    if (user.role === 'student' && user.account) roleBits.push(user.account);
+    if (!user.active) roleBits.push('已停用');
+    const roleEl = document.getElementById('sidebar-role');
+    roleEl.textContent = roleBits.join(' · ');
+    roleEl.className = `role-tag role-${user.role}`;
+    document.getElementById('sidebar-password').innerHTML = icon('key');
+    document.getElementById('sidebar-logout').innerHTML = icon('logout');
+  }
+
+  // ---------- 导航 ----------
+  function renderNav() {
+    const nav = document.getElementById('nav');
+    nav.innerHTML = GROUP_ORDER.map((group) => {
+      const items = Object.entries(ROUTES).filter(([, r]) => !r.hidden && r.group === group && (!r.permission || A.can(r.permission)));
+      if (!items.length) return '';
+      return `<div class="nav-group">
+        <div class="nav-group-label">${esc(group)}</div>
+        ${items.map(([id, r]) => `<a class="nav-item" data-route="${id}" href="#/${id}">${icon(r.icon)}<span>${esc(r.label)}</span></a>`).join('')}
+      </div>`;
+    }).join('');
+    nav.querySelectorAll('.nav-item').forEach((el) => {
+      el.addEventListener('click', closeSidebar);
+    });
+  }
+
+  function closeSidebar() {
+    document.getElementById('sidebar').classList.remove('open');
+    document.getElementById('sidebar-scrim').classList.remove('show');
+  }
+
+  // ---------- 顶栏标题 / 面包屑 ----------
+  function routeParent(id, meta) {
+    if (id === 'account' && !A.can('accounts.read.all')) return { label: '总览', href: '#/overview' };
+    return meta.parent || null;
+  }
+
+  function defaultCrumbs(id, meta, rest) {
+    const list = [];
+    if (id === 'overview') return list;
+    if (id === 'repo') {
+      list.push({ label: '代码与 CI', href: '#/repos' });
+      list.push({ label: rest.length >= 2 ? `${rest[0]}/${rest[1]}` : '仓库详情' });
+      return list;
+    }
+    if (id === 'account') {
+      const parent = routeParent(id, meta);
+      list.push({ ...parent });
+      list.push({ label: rest[0] || '账号详情' });
+      return list;
+    }
+    const parent = routeParent(id, meta);
+    if (parent) list.push({ ...parent });
+    list.push({ label: meta.label });
+    return list;
+  }
+
+  function crumbsHtml(crumbs) {
+    if (!crumbs || !crumbs.length) return '';
+    return crumbs.map((crumb, i) => {
+      const last = i === crumbs.length - 1;
+      const node = crumb.href && !last
+        ? `<a href="${esc(crumb.href)}">${esc(crumb.label)}</a>`
+        : `<span class="${last ? 'is-current' : ''}"${last ? ' aria-current="page"' : ''}>${esc(crumb.label)}</span>`;
+      return node + (last ? '' : `<span class="crumb-sep">${icon('chevronRight')}</span>`);
+    }).join('');
+  }
+
+  A.setHeader = ({ title, subtitle, crumb } = {}) => {
+    const header = A.state.header || (A.state.header = {});
+    if (title !== undefined && title !== null) header.title = title;
+    if (subtitle !== undefined && subtitle !== null) header.subtitle = subtitle;
+    if (crumb !== undefined) header.crumb = crumb;
+    const titleEl = document.getElementById('page-title');
+    const subEl = document.getElementById('page-subtitle');
+    const crumbEl = document.getElementById('breadcrumb');
+    if (titleEl) titleEl.textContent = header.title || '';
+    if (subEl) subEl.textContent = header.subtitle || '';
+    if (crumbEl) crumbEl.innerHTML = crumbsHtml(header.crumb || []);
+    document.title = `${header.title || '平台总览'} · AI_EDU 学习工程平台`;
+  };
+
+  function renderHeader(id, meta, rest) {
+    const backBtn = document.getElementById('back-btn');
+    const parent = routeParent(id, meta);
+    if (backBtn) {
+      if (parent) {
+        backBtn.hidden = false;
+        backBtn.href = parent.href;
+        backBtn.title = `返回${parent.label}`;
+        backBtn.setAttribute('aria-label', `返回${parent.label}`);
+      } else {
+        backBtn.hidden = true;
+      }
+    }
+    A.setHeader({ title: meta.title, subtitle: meta.subtitle, crumb: defaultCrumbs(id, meta, rest) });
+  }
+
+  // ---------- 主题 ----------
+  function applyTheme(theme) {
+    A.state.theme = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = A.state.theme;
+    try { localStorage.setItem('ai_edu_theme', A.state.theme); } catch (e) { /* ignore */ }
+    const btn = document.getElementById('theme-btn');
+    if (btn) {
+      btn.innerHTML = icon(A.state.theme === 'dark' ? 'sun' : 'moon');
+      btn.title = A.state.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题';
+      btn.setAttribute('aria-label', btn.title);
+    }
+  }
+
+  function toggleTheme() {
+    applyTheme(A.state.theme === 'dark' ? 'light' : 'dark');
+    A.toast(A.state.theme === 'dark' ? '已切换到深色主题' : '已切换到浅色主题', 'info');
+  }
+
+  function initTheme() {
+    let saved = 'light';
+    try { saved = localStorage.getItem('ai_edu_theme') || 'light'; } catch (e) { /* ignore */ }
+    try {
+      const q = new URLSearchParams(location.search).get('theme');
+      if (q === 'dark' || q === 'light') saved = q;
+    } catch (e) { /* ignore */ }
+    applyTheme(saved);
+  }
+
+  // ---------- 路由渲染 ----------
+  function currentId() {
+    const raw = A.parseRoute().id;
+    return ROUTES[raw] ? raw : 'overview';
+  }
+
+  function renderNoAccess(view, meta, updated) {
+    const user = A.state.user || {};
+    view.innerHTML = `<div class="card"><div class="no-access">
+      <span class="no-access-ico">${icon('lock')}</span>
+      <h3>无权访问「${esc(meta.label)}」</h3>
+      <p>当前登录角色为 <strong>${esc(A.roleLabel(user.role) || '未知')}</strong>，该页面需要更高的访问权限。如需访问请联系管理员调整角色。</p>
+      <div class="error-actions"><a class="btn btn-primary" href="#/overview">返回总览</a></div>
+    </div></div>`;
+    if (updated) updated.textContent = '无权限';
+  }
+
+  async function renderRoute({ preserveScroll = false } = {}) {
+    if (!A.state.user) return;
+    const { id: rawId, rest, params } = A.parseRoute();
+    const id = ROUTES[rawId] ? rawId : 'overview';
+    if (rawId !== id) history.replaceState(null, '', '#/overview');
+    const meta = ROUTES[id];
+    if (typeof activeCleanup === 'function') {
+      try { activeCleanup(); } catch (e) { /* ignore cleanup errors */ }
+      activeCleanup = null;
+    }
+    if (A.drawer.isOpen()) A.drawer.close();
+    renderSeq += 1;
+    const seq = renderSeq;
+    const view = document.getElementById('view');
+    const scrollY = window.scrollY;
+    renderHeader(id, meta, rest);
+    document.querySelectorAll('.nav-item').forEach((el) => el.classList.toggle('active', el.dataset.route === id));
+    const updated = document.getElementById('updated-at');
+    if (meta.permission && !A.can(meta.permission)) {
+      renderNoAccess(view, meta, updated);
+      return;
+    }
+    if (updated) updated.textContent = '加载中…';
+    view.innerHTML = A.skeleton(id === 'repo' || id === 'account' ? 2 : 3);
+    if (!preserveScroll) window.scrollTo(0, 0);
+    const ctx = {
+      stale: () => renderSeq !== seq || currentId() !== id,
+      params,
+      rest,
+      route: id,
+    };
+    try {
+      const cleanup = await A.views[id].render(view, ctx);
+      if (ctx.stale()) {
+        if (typeof cleanup === 'function') cleanup();
+        return;
+      }
+      if (typeof cleanup === 'function') activeCleanup = cleanup;
+      if (updated) updated.textContent = nowLabel();
+      if (preserveScroll) window.scrollTo(0, scrollY);
+    } catch (err) {
+      if (ctx.stale()) return;
+      if (err && err.status === 401) return;
+      console.error(err);
+      const forbidden = err && err.status === 403;
+      view.innerHTML = `<div class="card"><div class="error-box"><strong>${forbidden ? '无权访问：' : '页面加载失败：'}</strong>${esc(err && err.message ? err.message : String(err))}</div><div class="error-actions"><button class="btn btn-primary" id="retry-btn" type="button">重新加载</button><a class="btn btn-ghost" href="#/overview">返回总览</a></div></div>`;
+      const retry = view.querySelector('#retry-btn');
+      if (retry) retry.addEventListener('click', () => renderRoute());
+      if (updated) updated.textContent = forbidden ? '无权限' : '加载失败';
+    }
+  }
+
+  // ---------- 自动刷新 ----------
+  function setAutoRefresh(on) {
+    A.state.autoRefresh = !!on;
+    clearInterval(autoTimer);
+    autoTimer = null;
+    const btn = document.getElementById('auto-btn');
+    if (btn) {
+      btn.classList.toggle('active', A.state.autoRefresh);
+      btn.innerHTML = `${icon('clock')}<span>自动刷新 ${A.state.autoRefresh ? '15s' : '关'}</span>`;
+      btn.title = A.state.autoRefresh ? '每 15 秒自动刷新（考试、测评、下钻详情与管理员页面暂停）' : '开启每 15 秒自动刷新';
+    }
+    if (A.state.autoRefresh) {
+      autoTimer = setInterval(() => {
+        if (!A.state.user || document.visibilityState !== 'visible') return;
+        if (A.drawer.isOpen() || A.modal.isOpen() || isEditing()) return;
+        if (REFRESH_PAUSE.includes(currentId())) return;
+        renderRoute({ preserveScroll: true });
+      }, 15000);
+    }
+  }
+
+  // ---------- 命令面板 ----------
+  const palette = {
+    items: [],
+    filtered: [],
+    index: 0,
+    build() {
+      const pages = Object.entries(ROUTES)
+        .filter(([, r]) => !r.hidden && (!r.permission || A.can(r.permission)))
+        .map(([id, r]) => ({
+          label: r.label, hint: r.subtitle, ico: r.icon, kind: '页面',
+          run: () => { location.hash = `#/${id}`; },
+        }));
+      const actions = [
+        { label: '刷新当前页面数据', hint: '重新请求接口', ico: 'refresh', kind: '操作', run: () => { A.state.overview = null; renderRoute({ preserveScroll: true }); A.toast('数据已刷新'); } },
+        { label: A.state.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题', hint: '界面外观', ico: A.state.theme === 'dark' ? 'sun' : 'moon', kind: '操作', run: toggleTheme },
+        { label: '打开 Gitea 代码托管', hint: '/', ico: 'external', kind: '链接', run: () => window.open('/', '_blank', 'noopener') },
+      ];
+      if (A.can('ops.read')) {
+        actions.push(
+          { label: '打开 Grafana 监控大盘', hint: '/monitor/', ico: 'external', kind: '链接', run: () => window.open('/monitor/', '_blank', 'noopener') },
+          { label: '打开 Prometheus 告警', hint: `http://${location.hostname}:9090/alerts`, ico: 'external', kind: '链接', run: () => window.open(`http://${location.hostname}:9090/alerts`, '_blank', 'noopener') },
+          { label: '打开 Alertmanager', hint: `http://${location.hostname}:9093`, ico: 'external', kind: '链接', run: () => window.open(`http://${location.hostname}:9093`, '_blank', 'noopener') },
+        );
+      }
+      if (A.state.user && A.state.user.auth_source === 'local') {
+        actions.push({ label: '修改我的密码', hint: '账号安全', ico: 'key', kind: '操作', run: openPasswordModal });
+      }
+      actions.push({ label: '退出登录', hint: '结束当前会话', ico: 'logout', kind: '操作', run: doLogout });
+      return [...pages, ...actions];
+    },
+    paint() {
+      const list = document.getElementById('palette-list');
+      const count = document.getElementById('palette-count');
+      if (!list) return;
+      if (count) count.textContent = String(this.filtered.length);
+      if (!this.filtered.length) {
+        list.innerHTML = '<div class="palette-empty">没有匹配的页面或操作</div>';
+        return;
+      }
+      list.innerHTML = this.filtered.map((item, i) => `
+        <button type="button" class="palette-item ${i === this.index ? 'selected' : ''}" data-i="${i}">
+          <span class="palette-ico">${icon(item.ico)}</span>
+          <span class="palette-text"><strong>${esc(item.label)}</strong><small>${esc(item.hint || '')}</small></span>
+          <span class="palette-kind">${esc(item.kind)}</span>
+        </button>`).join('');
+      list.querySelectorAll('.palette-item').forEach((el) => {
+        el.addEventListener('mousemove', () => {
+          const i = Number(el.dataset.i);
+          if (i !== this.index) { this.index = i; this.paint(); }
+        });
+        el.addEventListener('click', () => this.execute(i));
+      });
+      const sel = list.querySelector('.palette-item.selected');
+      if (sel && sel.scrollIntoView) sel.scrollIntoView({ block: 'nearest' });
+    },
+    filter(query) {
+      const q = (query || '').trim().toLowerCase();
+      this.filtered = q ? this.items.filter((it) => `${it.label} ${it.hint || ''} ${it.kind}`.toLowerCase().includes(q)) : this.items.slice();
+      this.index = 0;
+      this.paint();
+    },
+    execute(i) {
+      const item = this.filtered[i];
+      if (!item) return;
+      A.modal.close();
+      item.run();
+    },
+    open() {
+      this.items = this.build();
+      this.filtered = this.items.slice();
+      this.index = 0;
+      A.modal.open(`
+        <div class="palette">
+          <div class="palette-search">
+            ${icon('search')}
+            <input id="palette-input" type="text" placeholder="搜索页面或操作…" autocomplete="off" spellcheck="false">
+            <kbd>Esc</kbd>
+          </div>
+          <div class="palette-list" id="palette-list"></div>
+          <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> 选择</span><span><kbd>Enter</kbd> 打开</span><span>共 <b id="palette-count">0</b> 项</span></div>
+        </div>`, { className: 'modal-palette' });
+      const input = document.getElementById('palette-input');
+      this.paint();
+      input.addEventListener('input', () => this.filter(input.value));
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          if (!this.filtered.length) return;
+          this.index = (this.index + 1) % this.filtered.length;
+          this.paint();
+        } else if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (!this.filtered.length) return;
+          this.index = (this.index - 1 + this.filtered.length) % this.filtered.length;
+          this.paint();
+        } else if (e.key === 'Enter') {
+          e.preventDefault();
+          this.execute(this.index);
+        }
+      });
+      setTimeout(() => input.focus(), 20);
+    },
+  };
+
+  // ---------- 启动 ----------
+  async function init() {
+    A.state.theme = 'light';
+    initTheme();
+
+    document.getElementById('auth-form').addEventListener('submit', submitLogin);
+    document.getElementById('auth-eye').addEventListener('click', () => {
+      const pwd = document.getElementById('auth-password');
+      const show = pwd.type === 'password';
+      pwd.type = show ? 'text' : 'password';
+      document.getElementById('auth-eye').textContent = show ? '隐藏' : '显示';
+      document.getElementById('auth-eye').setAttribute('aria-label', show ? '隐藏密码' : '显示密码');
+      pwd.focus();
+    });
+    document.getElementById('auth-theme-btn').addEventListener('click', toggleTheme);
+
+    const refreshBtn = document.getElementById('refresh-btn');
+    refreshBtn.innerHTML = `${icon('refresh')}<span class="hide-sm">刷新</span>`;
+    refreshBtn.addEventListener('click', async () => {
+      if (refreshBtn.classList.contains('spinning')) return;
+      refreshBtn.classList.add('spinning');
+      A.state.overview = null;
+      await renderRoute({ preserveScroll: true });
+      refreshBtn.classList.remove('spinning');
+      A.toast('数据已刷新');
+    });
+
+    document.getElementById('auto-btn').addEventListener('click', () => setAutoRefresh(!A.state.autoRefresh));
+    document.getElementById('theme-btn').addEventListener('click', toggleTheme);
+    document.getElementById('palette-btn').addEventListener('click', () => palette.open());
+    document.getElementById('sidebar-logout').addEventListener('click', doLogout);
+    document.getElementById('sidebar-password').addEventListener('click', openPasswordModal);
+    document.getElementById('menu-btn').addEventListener('click', () => {
+      document.getElementById('sidebar').classList.toggle('open');
+      document.getElementById('sidebar-scrim').classList.toggle('show');
+    });
+    document.getElementById('sidebar-scrim').addEventListener('click', closeSidebar);
+
+    document.addEventListener('keydown', (e) => {
+      if (!A.state.user) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        if (!A.modal.isOpen()) palette.open();
+        return;
+      }
+      if (e.key === 'Escape') {
+        if (A.modal.isOpen()) { A.modal.close(); return; }
+        if (A.drawer.isOpen()) { A.drawer.close(); return; }
+        return;
+      }
+      if (e.key === '/' && !isEditing() && !A.modal.isOpen()) {
+        e.preventDefault();
+        palette.open();
+      }
+    });
+
+    A.onUnauthorized = (message) => {
+      const screen = document.getElementById('auth-screen');
+      if (screen && !screen.hidden) return;
+      A.clearSession();
+      appStarted = false;
+      closeSidebar();
+      if (A.drawer.isOpen()) A.drawer.close();
+      showAuth({ message: message || '登录已过期，请重新登录' });
+    };
+
+    window.addEventListener('hashchange', () => {
+      if (!A.state.user) return;
+      if (!appStarted) return;
+      window.scrollTo(0, 0);
+      renderRoute();
+    });
+
+    const me = await A.authMe();
+    if (me && me.authenticated) {
+      enterApp();
+    } else {
+      const params = new URLSearchParams(location.search);
+      const err = params.get('auth_error');
+      showAuth({ message: err ? 'Gitea 登录未完成，请重试' : '' });
+    }
+  }
+
+  A.reload = (opts = {}) => renderRoute(opts);
+  A.palette = palette;
+  A.showAuth = showAuth;
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

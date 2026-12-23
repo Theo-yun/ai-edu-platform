@@ -1,0 +1,2 @@
+# 运行时依赖：核心与 Web 服务零第三方依赖；仅在连接 PostgreSQL 时需要
+psycopg[binary]>=3.2

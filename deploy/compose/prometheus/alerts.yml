@@ -1,0 +1,122 @@
+groups:
+  - name: availability
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~"ai-edu|optics-vlab"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "服务 {{ $labels.job }} 无法抓取（疑似宕机）"
+          runbook: "docs/runbook.md#1-服务宕机"
+
+      - alert: HttpProbeFailed
+        expr: probe_success{job="blackbox-http"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "HTTPS 探测失败: {{ $labels.instance }}"
+          runbook: "docs/runbook.md#1-服务宕机"
+
+  - name: performance
+    rules:
+      - alert: ExamSubmitP95High
+        expr: |
+          histogram_quantile(0.95,
+            sum(rate(ai_edu_http_request_duration_seconds_bucket{path="/api/v1/exams/{exam_id}/submit"}[5m])) by (le)
+          ) > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "在线考试提交接口 P95 超过 500ms"
+          runbook: "docs/runbook.md#5-性能劣化"
+
+      - alert: Http5xxRateHigh
+        expr: |
+          sum(rate(ai_edu_http_requests_total{status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(ai_edu_http_requests_total[5m])), 0.001) > 0.001
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "AI_EDU 5xx 错误率超过 0.1%"
+          runbook: "docs/runbook.md#5-性能劣化"
+
+      - alert: WebhookSignatureFailures
+        expr: increase(ai_edu_webhook_deliveries_total{result="bad_signature"}[10m]) > 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Webhook 签名校验失败次数异常，可能密钥不一致或遭受伪造请求"
+
+  - name: capacity
+    rules:
+      - alert: DiskSpaceLow
+        expr: |
+          node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "主机根分区可用空间低于 15%"
+          runbook: "docs/runbook.md#2-磁盘写满"
+
+      - alert: DiskSpaceCritical
+        expr: |
+          node_filesystem_avail_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{mountpoint="/",fstype!~"tmpfs|overlay"} < 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "主机根分区可用空间低于 5%"
+          runbook: "docs/runbook.md#2-磁盘写满"
+
+  - name: containers
+    rules:
+      - alert: ContainerMemoryHigh
+        expr: |
+          container_memory_working_set_bytes{name!=""}
+          /
+          (container_spec_memory_limit_bytes{name!=""} > 0) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "容器 {{ $labels.name }} 内存使用超过限额的 90%"
+          runbook: "docs/runbook.md#5-性能劣化"
+
+      - alert: ContainerDown
+        expr: |
+          time() - container_last_seen{name=~".*ai-edu-(ai-edu|nginx|postgres).*"} > 120
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "容器 {{ $labels.name }} 超过 2 分钟未上报 cAdvisor 指标"
+          runbook: "docs/runbook.md#1-服务宕机"
+
+  - name: security
+    rules:
+      - alert: TLSCertExpiringSoon
+        expr: probe_ssl_earliest_cert_expiry{job="blackbox-tls"} - time() < 14 * 86400
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "HTTPS 证书将在 14 天内过期"
+          runbook: "docs/runbook.md#4-证书过期"
+
+  - name: backup
+    rules:
+      - alert: BackupStale
+        expr: time() - max(backup_last_success_timestamp_seconds) > 26 * 3600
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "距离上次数据库备份成功已超过 26 小时"
+          runbook: "docs/runbook.md#3-数据库损坏恢复"

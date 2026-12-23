@@ -1,0 +1,36 @@
+{{- if .Values.prometheusRule.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "ai-edu.fullname" . }}
+  labels:
+    {{- include "ai-edu.labels" . | nindent 4 }}
+    {{- with .Values.prometheusRule.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  groups:
+    - name: ai-edu.availability
+      rules:
+        - alert: AIEDUServiceDown
+          expr: up{job=~".*ai-edu.*"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "AI_EDU 实例 {{ "{{ $labels.instance }}" }} 不可用"
+            runbook: "docs/runbook.md#1-服务宕机"
+    - name: ai-edu.slo
+      rules:
+        - alert: AIEDUExamSubmitP95High
+          expr: |
+            histogram_quantile(0.95,
+              sum(rate(ai_edu_http_request_duration_seconds_bucket{path="/api/v1/exams/{exam_id}/submit"}[5m])) by (le)
+            ) > 0.5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "在线考试提交接口 P95 超过 500ms"
+            runbook: "docs/runbook.md#5-性能劣化"
+{{- end }}

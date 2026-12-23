@@ -1,0 +1,316 @@
+"""双后端数据库访问层：SQLite（开发/测试）与 PostgreSQL（生产）。
+
+同一套 SQL 通过 ``?`` 占位符书写，连接 PostgreSQL 时自动转换为 ``%s``。
+只做参数化查询，禁止拼接字符串。
+"""
+
+from __future__ import annotations
+
+import os
+import sqlite3
+from contextlib import contextmanager
+from typing import Any, Iterable
+
+from .config import get_settings
+
+SQLITE_DDL = [
+    """
+    CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        event_id TEXT NOT NULL UNIQUE,
+        idempotency_key TEXT NOT NULL UNIQUE,
+        event_type TEXT NOT NULL,
+        source TEXT NOT NULL,
+        occurred_at TEXT NOT NULL,
+        ingested_at TEXT NOT NULL,
+        actor_email TEXT,
+        payload TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS identities (
+        email TEXT PRIMARY KEY,
+        account TEXT NOT NULL,
+        student_no TEXT,
+        display_name TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS signals (
+        signal_id TEXT PRIMARY KEY,
+        signal_type TEXT NOT NULL,
+        account TEXT NOT NULL,
+        repo TEXT NOT NULL,
+        occurred_at TEXT NOT NULL,
+        source_event_id TEXT NOT NULL,
+        payload TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS identity_skips (
+        skip_id TEXT PRIMARY KEY,
+        event_id TEXT NOT NULL,
+        email TEXT NOT NULL,
+        reason TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS grade_results (
+        assessment_id TEXT PRIMARY KEY,
+        account TEXT,
+        assignment TEXT,
+        repo TEXT,
+        commit_sha TEXT,
+        verdict TEXT NOT NULL,
+        reasons TEXT NOT NULL,
+        detail TEXT NOT NULL,
+        created_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS exam_questions (
+        question_id TEXT PRIMARY KEY,
+        exam_id TEXT NOT NULL,
+        prompt TEXT NOT NULL,
+        answer_key TEXT NOT NULL,
+        points INTEGER NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS exam_submissions (
+        submission_id TEXT PRIMARY KEY,
+        exam_id TEXT NOT NULL,
+        student_no TEXT NOT NULL,
+        answers TEXT NOT NULL,
+        score INTEGER NOT NULL,
+        submitted_at TEXT NOT NULL
+    )
+    """,
+    # ---- 认证与授权（RBAC） ----
+    """
+    CREATE TABLE IF NOT EXISTS users (
+        username TEXT PRIMARY KEY,
+        email TEXT,
+        display_name TEXT,
+        student_no TEXT,
+        account TEXT,
+        role TEXT NOT NULL DEFAULT 'student',
+        password_hash TEXT,
+        password_salt TEXT,
+        password_iterations INTEGER,
+        active INTEGER NOT NULL DEFAULT 1,
+        auth_source TEXT NOT NULL DEFAULT 'local',
+        gitea_login TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        last_login_at TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS auth_sessions (
+        token_hash TEXT PRIMARY KEY,
+        username TEXT NOT NULL,
+        csrf_token TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        last_seen_at TEXT,
+        ip TEXT,
+        user_agent TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS auth_lockouts (
+        username TEXT PRIMARY KEY,
+        failures INTEGER NOT NULL DEFAULT 0,
+        locked_until TEXT,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS oauth_states (
+        state_hash TEXT PRIMARY KEY,
+        created_at TEXT NOT NULL,
+        expires_at TEXT NOT NULL,
+        next_path TEXT
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS audit_log (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        occurred_at TEXT NOT NULL,
+        actor TEXT,
+        role TEXT,
+        action TEXT NOT NULL,
+        target TEXT,
+        result TEXT NOT NULL,
+        ip TEXT,
+        detail TEXT
+    )
+    """,
+]
+
+POSTGRES_DDL = [
+    d.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "BIGSERIAL PRIMARY KEY") for d in SQLITE_DDL
+]
+
+# 审计日志只追加：应用层只有 INSERT，数据库层再用触发器拦截 UPDATE/DELETE/TRUNCATE（等保 4.3.2 / R6）
+SQLITE_AUDIT_GUARDS = [
+    """
+    CREATE TRIGGER IF NOT EXISTS audit_log_no_update
+    BEFORE UPDATE ON audit_log
+    BEGIN
+        SELECT RAISE(ABORT, 'audit_log is append-only');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS audit_log_no_delete
+    BEFORE DELETE ON audit_log
+    BEGIN
+        SELECT RAISE(ABORT, 'audit_log is append-only');
+    END
+    """,
+]
+
+POSTGRES_AUDIT_GUARDS = [
+    """
+    CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger AS $$
+    BEGIN
+        RAISE EXCEPTION 'audit_log is append-only';
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS audit_log_no_update_delete ON audit_log",
+    """
+    CREATE TRIGGER audit_log_no_update_delete
+    BEFORE UPDATE OR DELETE ON audit_log
+    FOR EACH ROW EXECUTE FUNCTION audit_log_append_only()
+    """,
+    "DROP TRIGGER IF EXISTS audit_log_no_truncate ON audit_log",
+    """
+    CREATE TRIGGER audit_log_no_truncate
+    BEFORE TRUNCATE ON audit_log
+    FOR EACH STATEMENT EXECUTE FUNCTION audit_log_append_only()
+    """,
+]
+
+
+class _ConnectionProxy:
+    """连接代理：让所有直接 ``conn.execute`` 的 SQL 也统一经过占位符翻译。
+
+    PostgreSQL 的 psycopg 只认 ``%s``；若调用方绕过 ``Database.execute`` 直接使用
+    ``with db.connect() as conn: conn.execute(sql, params)``，不翻译会报
+    ``the query has 0 placeholders but N parameters were passed``。
+    """
+
+    def __init__(self, conn: Any, translate):
+        self._conn = conn
+        self._translate = translate
+
+    def execute(self, sql: str, params: Iterable[Any] = ()):
+        return self._conn.execute(self._translate(sql), params)
+
+    def executemany(self, sql: str, seq: Iterable[Iterable[Any]]):
+        return self._conn.executemany(self._translate(sql), seq)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._conn, name)
+
+
+class Database:
+    """线程安全的轻量数据库封装：每次操作获取独立连接。"""
+
+    def __init__(self, url: str | None = None):
+        self.url = url or get_settings().db_url
+        self.backend = "postgres" if self.url.startswith(("postgres://", "postgresql://")) else "sqlite"
+        if self.backend == "sqlite":
+            raw = self.url.split("://", 1)[1] if "://" in self.url else self.url
+            if raw.endswith(":memory:"):
+                self.path = ":memory:"
+            else:
+                # 兼容 sqlite:///C:/x.db（Windows 盘符）、sqlite:///./x.db（相对）、sqlite:////abs/x.db
+                if raw.startswith("/") and ((len(raw) >= 3 and raw[2] == ":") or raw.startswith("/.")):
+                    raw = raw[1:]
+                self.path = raw
+                directory = os.path.dirname(os.path.abspath(self.path))
+                os.makedirs(directory, exist_ok=True)
+
+    # -- 连接管理 -----------------------------------------------------------
+    def _translate(self, sql: str) -> str:
+        return sql.replace("?", "%s") if self.backend == "postgres" else sql
+
+    def _wrap(self, conn: Any) -> _ConnectionProxy:
+        return _ConnectionProxy(conn, self._translate)
+
+    @contextmanager
+    def connect(self):
+        if self.backend == "sqlite":
+            conn = sqlite3.connect(self.path, timeout=30.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA busy_timeout=30000")
+                yield self._wrap(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+        else:
+            try:
+                import psycopg  # type: ignore
+                from psycopg.rows import dict_row  # type: ignore
+            except ImportError as exc:  # pragma: no cover
+                raise RuntimeError("连接 PostgreSQL 需要安装 psycopg[binary]") from exc
+            conn = psycopg.connect(self.url, row_factory=dict_row)
+            try:
+                yield self._wrap(conn)
+                conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
+            finally:
+                conn.close()
+
+    # -- 初始化 -------------------------------------------------------------
+    def init_schema(self) -> None:
+        is_postgres = self.backend == "postgres"
+        ddl = (POSTGRES_DDL + POSTGRES_AUDIT_GUARDS) if is_postgres else (SQLITE_DDL + SQLITE_AUDIT_GUARDS)
+        with self.connect() as conn:
+            for stmt in ddl:
+                conn.execute(stmt)
+
+    # -- 便捷方法 -----------------------------------------------------------
+    def execute(self, sql: str, params: Iterable[Any] = ()) -> int:
+        with self.connect() as conn:
+            cur = conn.execute(self._translate(sql), tuple(params))
+            return cur.rowcount
+
+    def executemany(self, sql: str, seq: Iterable[Iterable[Any]]) -> int:
+        with self.connect() as conn:
+            cur = conn.executemany(self._translate(sql), [tuple(p) for p in seq])
+            return cur.rowcount
+
+    def query(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
+        with self.connect() as conn:
+            cur = conn.execute(self._translate(sql), tuple(params))
+            rows = cur.fetchall()
+            if self.backend == "sqlite":
+                return [dict(r) for r in rows]
+            return [dict(r) for r in rows]
+
+    def query_one(self, sql: str, params: Iterable[Any] = ()) -> dict[str, Any] | None:
+        rows = self.query(sql, params)
+        return rows[0] if rows else None
+
+    def insert_ignore(self, table: str, data: dict[str, Any], conflict_cols: Iterable[str]) -> bool:
+        """INSERT ... ON CONFLICT DO NOTHING，两种数据库通用。返回是否真的写入。"""
+        cols = list(data.keys())
+        placeholders = ", ".join("?" for _ in cols)
+        conflict = ", ".join(conflict_cols)
+        sql = (
+            f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({placeholders}) "
+            f"ON CONFLICT ({conflict}) DO NOTHING"
+        )
+        return self.execute(sql, [data[c] for c in cols]) > 0
