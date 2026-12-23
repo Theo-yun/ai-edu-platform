@@ -66,10 +66,10 @@ def run_case(
         )
     script.write_text(code, encoding="utf-8")
     # Docker 沙箱以 nobody(65534) 只读挂载工作目录，需保证可进入/可读
-    if backend == "docker":
+    if backend in ("docker", "engine"):
         os.chmod(case_dir, 0o755)
         os.chmod(script, 0o644)
-    python_exec = "python3" if backend == "docker" else sys.executable
+    python_exec = "python3" if backend in ("docker", "engine") else sys.executable
     if env_fault:
         os.environ[FAULT_ENV] = "infra_error"
     try:
@@ -90,21 +90,27 @@ def run_case(
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="自动测评判定一致性自测")
-    parser.add_argument("--backend", choices=["local", "docker"], default=os.environ.get("GRADER_BACKEND", "local"))
+    parser.add_argument(
+        "--backend",
+        choices=["local", "docker", "engine"],
+        default=os.environ.get("GRADER_BACKEND", "local"),
+        help="local=本机子进程；docker=docker CLI 沙箱；engine=纯 Python Docker Engine API 沙箱",
+    )
     parser.add_argument("--image", default=os.environ.get("GRADER_IMAGE", "ai-edu/grader-python:3.12"))
     parser.add_argument("--json-out", default="", help="可选：把结果写入 JSON 文件")
     args = parser.parse_args(argv)
 
     skipped: list[str] = []
+    sandbox = args.backend in ("docker", "engine")
     with tempfile.TemporaryDirectory(prefix="grader-selftest-") as tmp:
         work = Path(tmp)
-        if args.backend == "docker":
+        if sandbox:
             os.chmod(work, 0o755)
         results = []
         for name, code, expected, kwargs in CASES:
             results.append(run_case(work, name, code, expected, backend=args.backend, image=args.image, **kwargs))
-        if args.backend == "docker":
-            skipped.append("flaky（docker 每次运行使用独立容器，无法跨运行共享 counter.txt）")
+        if sandbox:
+            skipped.append("flaky（docker/engine 每次运行使用独立容器，无法跨运行共享 counter.txt）")
         else:
             results.append(
                 run_case(work, "flaky", "", UNDETERMINED, backend=args.backend, image=args.image, timeout_s=10, flaky=True)
@@ -127,7 +133,7 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps(
                 {
                     "backend": args.backend,
-                    "image": args.image if args.backend == "docker" else None,
+                    "image": args.image if sandbox else None,
                     "consistency": round(consistency, 1),
                     "matched": matched,
                     "total": len(results),

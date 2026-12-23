@@ -5,7 +5,13 @@ import textwrap
 
 from packages.ai_edu.grading import FAILED, PASSED, UNDETERMINED
 from packages.grader.evaluator import grade_assignment
-from packages.grader.runner import FAULT_ENV, DockerRunner
+from packages.grader.runner import (
+    FAULT_ENV,
+    DockerRunner,
+    EngineRunner,
+    demux_docker_logs,
+    make_runner,
+)
 
 
 def _write(tmp_path, name, body):
@@ -75,3 +81,62 @@ def test_docker_command_remaps_workspace_paths(tmp_path):
     assert str(script) not in inner
     # 不在 workspace 内的参数（如解释器名、普通 flags）保持原样
     assert "python3" in inner
+
+
+def test_docker_command_has_work_tmpfs_for_cpp_builds(tmp_path):
+    cmd = DockerRunner("ai-edu/grader-python:3.12").build_command(str(tmp_path), ["make", "test"], timeout_s=20)
+    joined = " ".join(cmd)
+    assert "/tmp:rw,size=64m,noexec" in joined
+    assert "/work:rw,exec,size=128m" in joined
+
+
+def test_engine_spec_matches_sandbox_contract(tmp_path):
+    runner = EngineRunner("ai-edu/grader-python:3.12", socket_path=str(tmp_path / "docker.sock"))
+    script_dir = tmp_path / "repo"
+    script_dir.mkdir()
+    spec = runner.build_spec(str(script_dir), ["python3", str(script_dir / "run.py")], timeout_s=20)
+    hc = spec["HostConfig"]
+    assert spec["Image"] == "ai-edu/grader-python:3.12"
+    assert spec["User"] == "65534:65534"
+    assert spec["WorkingDir"] == "/workspace"
+    assert spec["NetworkDisabled"] is True and hc["NetworkMode"] == "none"
+    assert hc["Memory"] == 256 * 1024 * 1024 and hc["MemorySwap"] == 256 * 1024 * 1024
+    assert hc["NanoCpus"] == 1_000_000_000 and hc["PidsLimit"] == 64
+    assert hc["ReadonlyRootfs"] is True
+    assert hc["CapDrop"] == ["ALL"]
+    assert "no-new-privileges:true" in hc["SecurityOpt"]
+    assert hc["Tmpfs"]["/tmp"] == "rw,size=64m,noexec"
+    assert hc["Tmpfs"]["/work"] == "rw,exec,size=128m"
+    assert hc["Binds"][0].endswith(":/workspace:ro")
+    cmd = spec["Cmd"]
+    assert cmd[:2] == ["sh", "-c"]
+    assert "timeout -s KILL 20s" in cmd[2]
+    assert "/workspace/run.py" in cmd[2]
+
+
+def test_engine_preflight_unavailable_socket(tmp_path):
+    runner = EngineRunner("ai-edu/grader-python:3.12", socket_path=str(tmp_path / "no-such.sock"))
+    ok, reason = runner.preflight()
+    assert not ok and "docker unavailable" in reason
+    result = runner.run(str(tmp_path), ["python3", "-c", "print(1)"], timeout_s=5)
+    assert result.outcome.status == "infra_error"
+
+
+def test_engine_fault_injection_is_infra_error(tmp_path, monkeypatch):
+    monkeypatch.setenv(FAULT_ENV, "infra_error")
+    runner = make_runner("engine", "ai-edu/grader-python:3.12")
+    assert isinstance(runner, EngineRunner)
+    ok, reason = runner.preflight()
+    assert not ok and reason == "injected infra fault"
+    result = runner.run(str(tmp_path), ["python3", "-c", "print(1)"], timeout_s=5)
+    assert result.outcome.status == "infra_error"
+    verdict = grade_assignment(str(tmp_path), ["python3", "-c", "print(1)"], backend="engine", timeout_s=5)
+    assert verdict.verdict == UNDETERMINED and "environment_fault" in verdict.reasons
+
+
+def test_demux_docker_logs_frames_and_plain_text():
+    frame = b"\x01\x00\x00\x00" + (5).to_bytes(4, "big") + b"hello"
+    err = b"\x02\x00\x00\x00" + (5).to_bytes(4, "big") + b" oops"
+    assert demux_docker_logs(frame + err) == "hello oops"
+    assert demux_docker_logs(b"plain output\n") == "plain output\n"
+    assert demux_docker_logs(b"") == ""

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import dataclass, field
 from typing import Any, Sequence
 
 from packages.ai_edu.db import Database
@@ -20,6 +21,36 @@ from packages.ai_edu.metrics import ASSESSMENT_VERDICTS
 from packages.grader.runner import make_runner
 
 
+@dataclass
+class Evaluation:
+    """一次测评的完整结果：结论 + 原始运行明细（供入库/审计/接口返回）。"""
+
+    verdict: Verdict
+    runs: list[RunOutcome] = field(default_factory=list)
+    env_ok: bool = True
+    env_reason: str = ""
+
+
+def evaluate_assignment(
+    workspace: str,
+    command: Sequence[str],
+    *,
+    backend: str = "local",
+    image: str = "ai-edu/grader-python:3.12",
+    timeout_s: int = 30,
+    repeats: int = 2,
+) -> Evaluation:
+    runner = make_runner(backend, image)
+    ok, reason = runner.preflight()
+    if not ok:
+        return Evaluation(verdict=judge([], env_ok=False, env_reason=reason), runs=[], env_ok=False, env_reason=reason)
+    runs: list[RunOutcome] = []
+    for _ in range(max(2, repeats)):
+        result = runner.run(workspace, command, timeout_s=timeout_s)
+        runs.append(result.outcome)
+    return Evaluation(verdict=judge(runs), runs=runs)
+
+
 def grade_assignment(
     workspace: str,
     command: Sequence[str],
@@ -29,15 +60,9 @@ def grade_assignment(
     timeout_s: int = 30,
     repeats: int = 2,
 ) -> Verdict:
-    runner = make_runner(backend, image)
-    ok, reason = runner.preflight()
-    if not ok:
-        return judge([], env_ok=False, env_reason=reason)
-    runs: list[RunOutcome] = []
-    for _ in range(max(2, repeats)):
-        result = runner.run(workspace, command, timeout_s=timeout_s)
-        runs.append(result.outcome)
-    return judge(runs)
+    return evaluate_assignment(
+        workspace, command, backend=backend, image=image, timeout_s=timeout_s, repeats=repeats
+    ).verdict
 
 
 def _deterministic_verdict(outcomes: list[RunOutcome], *, env_ok: bool, env_reason: str) -> Verdict:

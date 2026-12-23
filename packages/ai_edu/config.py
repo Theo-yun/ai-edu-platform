@@ -29,6 +29,8 @@ class Settings:
     assessment_timeout_s: int
     grader_backend: str
     grader_image: str
+    grader_service_url: str
+    grader_service_token: str
     session_ttl_hours: int
     cookie_secure: str
     local_login_enabled: bool
@@ -51,6 +53,8 @@ def get_settings() -> Settings:
         assessment_timeout_s=int(_env("ASSESSMENT_TIMEOUT_S", "30")),
         grader_backend=_env("GRADER_BACKEND", "local"),
         grader_image=_env("GRADER_IMAGE", "ai-edu/grader-python:3.12"),
+        grader_service_url=_env("GRADER_SERVICE_URL"),
+        grader_service_token=_env("GRADER_SERVICE_TOKEN"),
         session_ttl_hours=max(1, int(_env("AI_EDU_SESSION_TTL_HOURS", "8"))),
         cookie_secure=_env("AI_EDU_COOKIE_SECURE", "auto").lower(),
         local_login_enabled=_flag("AI_EDU_LOCAL_LOGIN", True),

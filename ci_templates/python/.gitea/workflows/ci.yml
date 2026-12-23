@@ -68,11 +68,11 @@ jobs:
             apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-pip
           fi
           python3 -m pip install -q pytest || python3 -m pip install -q --break-system-packages pytest
-      - name: Assessment pre-check (两次运行一致性自检)
+      - name: Assessment pre-check (两次运行一致性预检)
         run: |
           python3 -m pytest -q --junitxml=report-run1.xml || true
           python3 -m pytest -q --junitxml=report-run2.xml || true
-          echo "两次结果将连同退出码上报 AI_EDU 自动测评服务；由服务端判定 PASS/FAIL/UNDETERMINED"
+          echo "预检完成：正式结论由平台收到 workflow_run 后调用判分服务在容器沙箱中两次运行给出（PASS/FAIL/UNDETERMINED）"
 
   report:
     name: report-ci-result

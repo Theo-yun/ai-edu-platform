@@ -171,6 +171,10 @@ docker compose stop optics-vlab   # 观察告警；再 start 观察恢复
 python3 scripts/seed_pilot.py --gitea-url http://127.0.0.1:3000 --gitea-user gitadmin --gitea-password "$GITEA_ADMIN_PASSWORD" \
   --db "postgresql://ai_edu:$POSTGRES_PASSWORD@127.0.0.1:5432/ai_edu" \
   --webhook-secret "$AI_EDU_WEBHOOK_SECRET" --steps collect --out reports/generated/pilot-$(date +%Y%m%d).json
+# 8) 自动测评端到端：重建判分镜像与 grader/ai-edu 服务，再模拟 CI 上报真实试点仓库
+bash scripts/deploy_grader.sh
+cd deploy/compose && docker compose exec -T ai-edu python scripts/verify_auto_assessment.py --repo stu230106/project-a
+python3 scripts/grader_selftest.py --backend engine --json-out reports/generated/grader-selftest-engine.json
 ```
 
 ## 管理员全页面与布局优化（2026-12-23 下午，WSL2 全栈）
@@ -179,4 +183,14 @@ python3 scripts/seed_pilot.py --gitea-url http://127.0.0.1:3000 --gitea-user git
 - **管理员首页布局**：重写为「工作台总览」：Hero（管理员工作台 + 3 个快捷按钮）→ 6 列 KPI（用户总数及角色构成、已启用账号、实名学生、学习记录、活跃仓库、测评次数）→ 近 14 天学习活动柱状图 + 测评结果分布环图 → 「全部功能」卡片（学习页面 5 项 + 管理页面 3 项，共 8 个入口磁贴）。在线考试页对非学生身份显示「管理员视角」提示条。
 - **全局布局优化**（`frontend/assets/app.css`）：主内容区 `max-width: 1480px` 居中、左右留白随视口自适应（`clamp(20px, 2.6vw, 36px)`）；顶栏加底部分隔线并统一吸顶留白；侧边栏品牌/导航间距收紧以容纳 9 项导航；页面区块间距 18px、卡片头部允许换行；图表卡片纵向拉伸并让环图在卡片内垂直居中；新增 `.kpi-grid.cols-6` 与 `.entry-grid`（5 列 / 3 列磁贴）及 1400 / 1100 / 900 / 640px 四档响应式收口。
 - **验证记录**：`node --check assets/app.js assets/views.js` 通过；3 个前端文件同步 WSL 并逐字节核对；无头 Chrome（CDP，1600×1100 与 390×844 两档）以 `admin` 登录截取首页并逐页访问 11 个地址（首页、学习记录、学生账号、代码与作业、测评结果、在线考试、系统状态、用户管理、操作日志、`#/account/alice`、`#/repo/alice/project-a`），全部正常渲染、无 JS 异常/控制台错误、无「页面加载失败」；以 `teacher` 回归导航 5 项、`alice` 回归导航 5 项，越权地址（教师访问 `#/users`/`#/ops`/`#/audit`/`#/exam`，学生访问 `#/accounts` 等）仍自动跳回 `#/overview`，无 JS 异常。
+
+## 自动测评端到端打通（2026-12-23 下午，本机单测 + 真实仓库本地判分）
+
+- **判分引擎**：`packages/grader/runner.py` 新增 `EngineRunner`（纯标准库通过 unix socket 调 Docker Engine API：`/version`、`/containers/create`、`start`、`wait`、`logs`（8 字节多路复用解帧）、`delete`），与 `DockerRunner` 隔离参数一致；两者均新增 `/work:rw,size=128m` 可写 tmpfs（C++ 作业在 `/work` 编译运行），`/tmp` 保持 `noexec`。`tests/test_grader_runner.py` 校验 CLI 参数与 Engine API HostConfig 逐项一致（无网络、256m、1 CPU、pids 64、只读根、cap-drop ALL、no-new-privileges、nobody、只读挂载、硬超时），并验证不可用 socket → `infra_error`、故障注入 → `UNDETERMINED`、日志解帧。
+- **判分服务**：`packages/grader/service.py`（`GET /healthz`、`POST /grade`、`X-Grader-Token` 鉴权）：Gitea 归档下载（`GITEA_TOKEN`，50MB 上限）→ 安全解包（拒绝 `..`/绝对路径/符号链接/设备/FIFO，`filter="data"`）→ 识别 Python（`pytest -q -p no:cacheprovider --tb=short -o pythonpath=src`）或 C++（`cp -a /workspace/. /work/ && cd /work && make test`）→ `evaluate_assignment()` 两次沙箱判分 → 返回 verdict + 两次 runs 明细；拉取/解包/内部异常一律 `UNDETERMINED`（`source_fetch_failed` / `source_extract_failed` / `grader_internal_error`）。`tests/test_grader_service.py` 12 项覆盖上述分支与 HTTP 鉴权。
+- **平台接线**：新增 `packages/ai_edu/auto_assess.py`，`server.py::handle_gitea_webhook` 在验签成功且 `status=accepted` 后调用 `schedule_assessment`：仅 `X-Gitea-Event: workflow_run` + `action/status=completed` 且 `repo/ref` 合法、配置了 `GRADER_SERVICE_URL` 时起后台线程；`assessment_id=ci-<owner>-<repo>-<sha12>`，已存在则跳过；账号只按 `identities` 实名映射（未映射 `account=null`）；调用判分服务 `POST /grade`（超时 `2×assessment_timeout_s+45s`）；判分服务不可达/超时/非法响应落 `UNDETERMINED`（`environment_fault`、`manual_review=true`）；返回的 `runs/env_ok/env_reason` 交给 `record_assessment()` 重新 `judge()` 后幂等写入 `grade_results`，并写审计 `assessment.auto`。`tests/test_auto_assess.py` 12 项覆盖解析、幂等、不可达、flaky 复核、未映射账号、真实 HTTP 平台+假 grader 联调。
+- **部署配置**：新增 `deploy/Dockerfile.grader`（python:3.12-slim 固定 digest + g++/make + pytest/pytest-cov）、compose `grader` 服务（仅 backend、`read_only`、挂 `docker.sock` 与同路径 `GRADER_WORK_ROOT`、`GRADER_BACKEND=engine`、`X-Grader-Token`）、`scripts/deploy_grader.sh`、`scripts/verify_auto_assessment.py`；WSL `.env` 已补 `GRADER_SERVICE_URL`/`GRADER_SERVICE_TOKEN`/`GRADER_WORK_ROOT`/`GITEA_TOKEN`（新建 Gitea 令牌 `ai-edu-grader-20261223`，scope `read:repository`）。
+- **本地端到端验证**（Windows 本机，pub mimic：平台服务 + 判分服务 LocalRunner 后端 + 真实 Gitea 归档）：对真实试点仓库 `stu230106/project-a@70e7f9591047335bdcc8463a86e29b645d6a15aa` 发送签名 `workflow_run completed` Webhook → 平台 202 accepted（事件 `ci.completed`、信号 `build_test` 落库）→ 判分服务真实下载归档（3.9KB tar.gz）并解包运行 pytest 两轮（各约 590ms，4 passed）→ 平台记录 `verdict=PASS`、account `stu230106`、两轮 `status=passed`、审计 `assessment.auto`；重复投递不重复调用判分/入库。结果留档 `reports/generated/auto-assess-e2e-local-20261223.json`。
+- **说明 / 待办**：上述本地端到端用 `LocalRunner`（Windows 无可用 Docker Engine）验证业务链路与真实仓库测试结果；**Docker 沙箱（`EngineRunner` + `ai-edu/grader-python:3.12`）与 compose 内 `grader` 服务的实测需在 WSL 执行 `bash scripts/deploy_grader.sh` 与 `docker compose exec -T ai-edu python scripts/verify_auto_assessment.py --repo stu230106/project-a` 后补录**（本次会话 `wsl.exe` 被安全策略禁用，无法在 WSL 内执行命令；镜像已写好但未在 WSL 构建）。
+- **已知本地环境差异**：Windows 上 `LocalRunner` 仅透传最小环境变量，`pytest` 启动依赖用户站点路径（如 `pygments`）时会缺依赖；这不影响 Linux 容器沙箱（pytest 为系统 site-packages），本地验证使用完整环境变量的 `LocalRunner` 完成。
 

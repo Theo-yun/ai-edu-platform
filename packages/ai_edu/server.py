@@ -71,6 +71,7 @@ from .authz import (
     permissions_for,
     require_any,
 )
+from .auto_assess import schedule_assessment
 from .config import get_settings
 from .db import Database
 from .metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY
@@ -509,6 +510,9 @@ class Handler(BaseHTTPRequestHandler):
         headers = {k: v for k, v in self.headers.items()}
         code, payload = self._adapter().handle_webhook(headers, body)
         self._json(code, payload)
+        if code == 202 and payload.get("status") == "accepted":
+            # CI 完成事件异步触发沙箱自动测评；未配置 GRADER_SERVICE_URL 时为空操作
+            schedule_assessment(self.db, get_settings(), headers, body)
         return code
 
     # -- 认证端点 -----------------------------------------------------------

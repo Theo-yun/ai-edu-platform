@@ -74,6 +74,41 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     networks: [backend]
 
+  # 判分服务：接收平台提交的仓库引用，拉取 Gitea 归档并在一次性容器沙箱中两次判分。
+  # 仅 backend 网络可达（不接 edge / 不发布端口），避免把持有 docker.sock 的服务暴露到门户入口。
+  grader:
+    image: ai-edu/platform:1.0.0
+    build:
+      context: ../..
+      dockerfile: deploy/Dockerfile.ai-edu
+    restart: unless-stopped
+    depends_on: [gitea]
+    command: ["python", "-m", "packages.grader.service"]
+    environment:
+      GRADER_BACKEND: engine
+      GRADER_IMAGE: ${GRADER_IMAGE}
+      GRADER_WORK_ROOT: ${GRADER_WORK_ROOT:?需要在 .env 设置宿主机绝对路径 GRADER_WORK_ROOT}
+      GRADER_SERVICE_TOKEN: ${GRADER_SERVICE_TOKEN:-}
+      GRADER_SERVICE_PORT: "8081"
+      GITEA_BASE_URL: ${GITEA_BASE_URL:-http://gitea:3000}
+      GITEA_TOKEN: ${GITEA_TOKEN:-}
+      PYTHONPATH: /app
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      # 宿主机路径与容器内路径保持一致：传给宿主 docker daemon 的绑定挂载路径才存在
+      - ${GRADER_WORK_ROOT:?需要在 .env 设置宿主机绝对路径 GRADER_WORK_ROOT}:${GRADER_WORK_ROOT:?需要在 .env 设置宿主机绝对路径 GRADER_WORK_ROOT}
+    expose: ["8081"]
+    networks: [backend]
+    user: "0:0"
+    read_only: true
+    tmpfs: ["/tmp"]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8081/healthz', timeout=2).status == 200 else 1)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
   ai-edu:
     build:
       context: ../..
@@ -98,6 +133,10 @@ services:
       GITEA_OAUTH_REDIRECT_URI: ${GITEA_OAUTH_REDIRECT_URI:-}
       GRADER_BACKEND: docker
       GRADER_IMAGE: ${GRADER_IMAGE}
+      GRADER_SERVICE_URL: ${GRADER_SERVICE_URL:-http://grader:8081}
+      GRADER_SERVICE_TOKEN: ${GRADER_SERVICE_TOKEN:-}
+      GITEA_BASE_URL: ${GITEA_BASE_URL:-http://gitea:3000}
+      GITEA_TOKEN: ${GITEA_TOKEN:-}
     expose: ["8080"]
     networks: [backend, edge]
     security_opt: ["no-new-privileges:true"]

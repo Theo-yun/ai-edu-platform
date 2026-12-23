@@ -1,0 +1,22 @@
+# 判分沙箱镜像（ai-edu/grader-python:3.12）：只提供「Python 3.12 + pytest + C++ 工具链」的只读运行环境。
+# 判分服务每次运行在一次性容器中执行学生代码：--network none、256m 内存、1 CPU、只读根、非 root、cap-drop ALL。
+# 基础镜像 digest 与 deploy/Dockerfile.ai-edu 保持一致（python:3.12-slim，2026-12-23）；升级步骤同该文件注释。
+# 构建：docker build -f deploy/Dockerfile.grader -t ai-edu/grader-python:3.12 .
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
+
+# g++/make 用于 C++ 作业模板（make test，编译产物放在可写 tmpfs /work）；
+# apt 源切 USTC 镜像，避免 deb.debian.org 在国内构建慢/超时
+RUN if [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+      sed -i 's|http://deb.debian.org/debian|https://mirrors.ustc.edu.cn/debian|g; s|http://security.debian.org/debian-security|https://mirrors.ustc.edu.cn/debian-security|g' \
+        /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends g++ make \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN pip install --no-cache-dir pytest pytest-cov

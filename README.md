@@ -11,8 +11,8 @@
 | 任务书要求 | 本仓库实现 |
 | --- | --- |
 | 代码托管 Gitea + PostgreSQL，Python/C++ 仓库模板 | `deploy/compose`（Gitea + PostgreSQL + Runner）、`ci_templates/{python,cpp}`、`scripts/bootstrap_gitea.py` |
-| CI 与自动测评：沙箱隔离、超时/资源限制、确定性判分、「未判定」机制 | `packages/grader/`、`packages/ai_edu/grading.py`、`scripts/grader_selftest.py`（5 类样例判定一致率 100%） |
-| 信号接入：适配器改为 Gitea API + Webhook，幂等可重放，核心改动 0 行 | `packages/adapters/gitea.py`、`packages/ai_edu/{events,signals,replay}.py`；35 个自动化测试 |
+| CI 与自动测评：沙箱隔离、超时/资源限制、确定性判分、「未判定」机制 | `packages/grader/`（`DockerRunner`/`EngineRunner`/`LocalRunner` + `/grade` 判分服务）、`packages/ai_edu/{grading,auto_assess}.py`（CI `workflow_run` → 后台判分 → 幂等入库）、`deploy/Dockerfile.grader`、`scripts/{grader_selftest.py,deploy_grader.sh,verify_auto_assessment.py}`（判定一致率 100%） |
+| 信号接入：适配器改为 Gitea API + Webhook，幂等可重放，核心改动 0 行 | `packages/adapters/gitea.py`、`packages/ai_edu/{events,signals,replay}.py`；64 个自动化测试 |
 | 学习工程平台前端（门户）与 RBAC | `frontend/` 零依赖 SPA（11 个页面：总览、学习信号、事件流、代码与 CI、自动测评、在线考试、学习账号、运维与监控、用户与权限、审计日志、架构与验收；另含仓库详情 `#/repo/<owner>/<name>` 与账号详情 `#/account/<account>` 下钻页）；总览 KPI/柱状图/环图/动态项可点击下钻，下钻页支持面包屑、返回、筛选 chip 与 URL 参数同步（可刷新/分享）；SVG 趋势/占比/得分环、深浅主题、`Ctrl+K` 命令面板、详情抽屉 + JSON 高亮、CSV 导出、答题草稿与逐题判分、自动刷新；登录页 + 会话 Cookie + CSRF Token + 角色权限（学生 / 教师 / 管理员），按权限过滤导航与按钮，学生数据范围强制限定本人，管理员可管理用户与查看审计日志；经 Nginx `/portal/` 提供，调用同源 `/api/v1/*` |
 | 容器化与编排：k3s + Helm/Kustomize，滚动更新与一键回滚，SQLite→PostgreSQL 校验 | `deploy/helm/ai-edu`、`deploy/k3s`（含 Gitea/PostgreSQL/optics-vlab 清单与 NetworkPolicy）、`make replay --against` |
 | 可观测性与可靠性：Prometheus/Grafana/Loki、cAdvisor 容器监控、告警、定时备份、k6 压测 | `deploy/compose/{prometheus,loki,grafana,promtail,alertmanager}`（含 `ai-edu-containers` 面板）、`deploy/backup/`（含 systemd timer 单元）、`loadtest/exam.js` |
@@ -24,7 +24,7 @@
 ```bash
 python -m pip install -r requirements-dev.txt   # pytest / ruff / pyyaml
 make check            # 编译检查 + ruff 规范检查
-make test             # 35 个单元/接口测试
+make test             # 64 个单元/接口测试
 make seed             # 写入演示身份、考试题、Gitea 事件流
 make seed-users       # 初始化门户用户：admin / teacher / 各学生账号（随机口令只打印一次）
 make replay           # 重放派生信号并校验摘要一致
@@ -134,7 +134,7 @@ Grafana `https://<主机>/monitor/`（admin / `.env` 中密码）、Prometheus �
 
 - `docs/deployment.md` 部署手册（compose + k3s + Helm 发布/回滚）
 - `docs/architecture.md` 架构与数据流
-- `docs/ci-grading.md` CI 模板与自动测评「未判定」机制
+- `docs/ci-grading.md` CI 模板与自动测评端到端（判分服务 `/grade`、沙箱隔离、语言识别、可测代码范围、部署与验证）
 - `docs/capacity-plan.md` 容量规划（初始假设 + 实测填写位）
 - `docs/runbook.md` 运维手册与四类故障处置预案
 - `docs/backup-restore-drill.md` 备份恢复与演练记录模板
@@ -155,7 +155,7 @@ Grafana `https://<主机>/monitor/`（admin / `.env` 中密码）、Prometheus �
 frontend/               学习工程平台前端（index.html + assets/{app.css,core.js,charts.js,views.js,app.js}，零依赖；含登录页/RBAC）
 packages/ai_edu/        核心：配置、数据库、认证 auth、权限矩阵 authz、事件、信号、重放、判分、考试服务、HTTP、指标
 packages/adapters/      gitea.py（Webhook 验签 + 幂等入库 + REST API 回补）
-packages/grader/        沙箱执行器（docker/local）与测评编排
+packages/grader/        沙箱执行器（docker CLI / Docker Engine API / local）、测评编排与判分服务（service.py）
 services/               optics-vlab、alert-relay 最小可运行服务
 ci_templates/           发给学生的 Python / C++ 仓库模板与 CI 工作流
 deploy/                 Dockerfile、compose、Helm Chart、k3s、备份、监控、Nginx
