@@ -11,6 +11,11 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "缺少 $ENV_FILE，请先参考 .env.example 配置" >&2
   exit 1
 fi
+# 防御：.env 若在 Windows 侧编辑/写入过会带 CRLF，source 时报 $'\r': command not found
+if grep -q $'\r' "$ENV_FILE"; then
+  sed -i 's/\r$//' "$ENV_FILE"
+  echo "[warn] 检测到 .env 为 CRLF 换行，已就地转为 LF" >&2
+fi
 set -a
 # shellcheck disable=SC1090
 . "$ENV_FILE"
