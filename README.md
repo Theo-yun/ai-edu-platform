@@ -143,6 +143,7 @@ Grafana `https://<主机>/monitor/`（admin / `.env` 中密码）、Prometheus �
 - `docs/demo-guide.md` 答辩演示手册（8 分钟主线 / 3 分钟精简 / 追问应答 / 兜底）
 - `docs/blog/` 两篇技术博客
 - `docs/change-log.md` 生产变更记录（模板）
+- `docs/adapter-isolation-evidence.md` 适配器隔离与核心 0 行改动证据
 - `docs/ai-usage-log.md` AI 工具使用记录
 - `docs/data-compliance.md` 数据合规与隐私保护说明
 - `docs/weekly-reports/` 周报（补录）

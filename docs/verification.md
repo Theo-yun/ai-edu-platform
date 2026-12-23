@@ -122,6 +122,7 @@
 - **cAdvisor 核验（未闭环）**：`http://localhost:9090/api/v1/targets` 当前 8 个 target 均 up，但无 `job="cadvisor"`；`/api/v1/status/config` 显示运行配置不含 `cadvisor` job，`POST /-/reload` 仍无变化——运行中的 Prometheus 容器挂载的是旧配置文件。需在 WSL 执行 `docker compose -f deploy/compose/docker-compose.yml up -d --force-recreate prometheus cadvisor` 后再验证 `up{job="cadvisor"}` 与容器面板并补截图。
 - **主机规格补齐**：从 WSL `/proc` 与 `reports/security-evidence/20261222T150148Z/00-system.txt` 补全：Intel i9-14900HX、`nproc=32`、内存 15GiB + Swap 4GiB、Ubuntu 24.04.5、内核 `6.18.58.1-microsoft-standard-WSL2`；`docs/capacity-plan.md` 新增 §2.1 说明实测环境高于 4C8G 假设及版本信息（k6 v2.4.0）。
 - **新增文档**：`docs/ai-usage-log.md`（AI 工具使用记录）、`docs/data-compliance.md`（数据合规与隐私保护说明）、`docs/weekly-reports/{README,2026-12-21,2026-12-23}.md`（周报补录）；`README.md` 补充端口回环/备份工具偏离说明与 `users.example.json` 演示口令警示；`docs/taskbook-checklist.md` 更新各条状态并新增「第十节 第四轮补齐记录」。
+- **Git 仓库与核心 0 行证据**：2026-12-23 在项目根目录补建 Git：`main` 基线提交 `41bf061`（由 01:10 客户化改造前备份快照重建），功能分支 `feature/portal-customization` 提交 `a708b99`（本轮门户客户化/等保材料，24 文件）与 `380dc6b`（适配器隔离说明）；`git diff main..HEAD -- packages/ai_edu packages/adapters` 为 0 行；`git grep` 显示核心仅 `server.py` 2 行适配器工厂接线；新增 `docs/adapter-isolation-evidence.md`；`.env`/`data/`/`reports/generated/` 未跟踪、实际密钥 0 命中；WSL 已同步 `.git`。
 
 ## 常用验证命令（WSL2 仓库根目录）
 
