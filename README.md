@@ -126,6 +126,8 @@ docker compose exec ai-edu python scripts/seed_users.py \
 
 访问入口（自签证书浏览器需信任）：学习工程平台 **`https://<主机>/portal/`**（需登录）、Gitea `https://<主机>/`、考试/信号 API `https://<主机>/api/`、
 Grafana `https://<主机>/monitor/`（admin / `.env` 中密码）、Prometheus 仅内网 `:9090`、Alertmanager `:9093`。
+
+> **端口与备份说明**：PostgreSQL `5432`、Gitea `3000/SSH`、Prometheus `9090`、Alertmanager `9093`、Grafana `3001` 均只绑定 `127.0.0.1`（同宿主隔离，见 `reports/security-evidence/R2-intranet-isolation.md`），对外统一经 Nginx `443` HTTPS 访问。备份采用 `pg_dump -Fc` + `pg_restore` + sha256 + `rclone` 异地（任务书技术路线提到 restic/pgBackRest 为候选工具，本项目选用 PostgreSQL 原生逻辑备份实现等价能力并实测恢复，若需物理备份/增量备份可后续接入 pgBackRest）。
 若从旧版本升级：仓库根目录执行 `docker compose -f deploy/compose/docker-compose.yml up -d --build ai-edu nginx`（重建后端镜像并让 Nginx 挂载 `frontend/`），再执行一次上面的 `seed_users.py` 初始化 RBAC 用户。
 
 更详细的步骤、k3s 部署、SQLite→PostgreSQL 迁移与故障演练见 `docs/`：
@@ -141,6 +143,10 @@ Grafana `https://<主机>/monitor/`（admin / `.env` 中密码）、Prometheus �
 - `docs/demo-guide.md` 答辩演示手册（8 分钟主线 / 3 分钟精简 / 追问应答 / 兜底）
 - `docs/blog/` 两篇技术博客
 - `docs/change-log.md` 生产变更记录（模板）
+- `docs/ai-usage-log.md` AI 工具使用记录
+- `docs/data-compliance.md` 数据合规与隐私保护说明
+- `docs/weekly-reports/` 周报（补录）
+- `reports/security-evidence/` 等保二级证据（含 R2 内网隔离与 R8 可信计算书面说明）
 
 ## 仓库结构
 
@@ -173,7 +179,7 @@ python scripts/grader_selftest.py
 python -m packages.ai_edu
 ```
 
-初始化后打开 <http://127.0.0.1:8080/portal/> 登录即可体验（`admin` / `teacher` / `alice`；口令仅为演示示例）。Windows 下没有 `make`，`make seed-users` 等价于上面的 `python scripts/seed_users.py ...`。
+初始化后打开 <http://127.0.0.1:8080/portal/> 登录即可体验（`admin` / `teacher` / `alice`；口令仅为演示示例，正式环境必须替换；`scripts/users.example.json` 中的 `ChangeMe-*` 仅用于演示导入，首登后应改密或删除该文件）。Windows 下没有 `make`，`make seed-users` 等价于上面的 `python scripts/seed_users.py ...`。
 
 ## 实测边界说明（诚实报告）
 

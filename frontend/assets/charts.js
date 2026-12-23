@@ -14,7 +14,7 @@
     return nice * mag;
   }
 
-  /** 近 N 天学习活动堆叠柱状图；opts.drillHref(date) 返回下钻链接时柱形可点击 */
+  /** 近 N 天学习活动堆叠柱状图；点击柱形可查看当日记录 */
   charts.activity = (series, opts = {}) => {
     const data = Array.isArray(series) ? series : [];
     const W = 680;
@@ -35,7 +35,7 @@
     const barW = Math.max(6, Math.min(24, groupW * 0.5));
     const baseY = padT + plotH;
 
-    let out = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="近 14 天学习信号趋势">`;
+    let out = `<svg class="chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="近 14 天学习活动趋势">`;
     for (let i = 0; i <= ticks; i += 1) {
       const y = padT + plotH * (1 - i / ticks);
       const val = Math.round(step * i);
@@ -56,7 +56,7 @@
         const buildH = (builds / top) * plotH;
         const gap = commits > 0 && builds > 0 && commitH > 3 && buildH > 3 ? 2 : 0;
         const href = typeof opts.drillHref === 'function' ? opts.drillHref(d.date) : '';
-        const tip = `${d.date}：代码提交 ${commits} · 构建测试 ${builds}${href ? '（点击下钻当日信号）' : ''}`;
+        const tip = `${d.date}：代码提交 ${commits} · 构建测试 ${builds}${href ? '（点击查看当日记录）' : ''}`;
         const inner = `<title>${esc(tip)}</title>` +
           (builds > 0 ? `<rect x="${x}" y="${baseY - commitH - buildH}" width="${barW}" height="${Math.max(2, buildH - gap)}" rx="3" class="chart-bar-2"/>` : '') +
           (commits > 0 ? `<rect x="${x}" y="${baseY - commitH}" width="${barW}" height="${Math.max(2, commitH)}" rx="3" class="chart-bar-1"/>` : '');
@@ -70,13 +70,13 @@
     });
 
     if (peak === 0) {
-      out += `<text x="${padL + plotW / 2}" y="${padT + plotH / 2}" text-anchor="middle" class="chart-empty">最近 14 天暂无派生信号</text>`;
+      out += `<text x="${padL + plotW / 2}" y="${padT + plotH / 2}" text-anchor="middle" class="chart-empty">最近 14 天暂无学习记录</text>`;
     }
     out += '</svg>';
     return out;
   };
 
-  /** 环形占比图（带图例）；条目提供 href 时可点击下钻 */
+  /** 环形占比图（带图例）；条目提供 href 时可点击查看详情 */
   charts.donut = (items, opts = {}) => {
     const list = (items || []).map((it) => ({
       value: Number(it.value) || 0,
@@ -93,7 +93,7 @@
       if (!it.value || total <= 0) return;
       const len = (it.value / total) * C;
       const pct = Math.round((it.value / total) * 100);
-      const tip = `${it.label}：${it.value}（${pct}%）${it.href ? ' · 点击下钻' : ''}`;
+      const tip = `${it.label}：${it.value}（${pct}%）${it.href ? ' · 点击查看详情' : ''}`;
       const circle = `<circle cx="70" cy="70" r="${r}" fill="none" stroke="var(${it.color})" stroke-width="17" stroke-dasharray="${len} ${Math.max(0, C - len)}" stroke-dashoffset="${-acc}" transform="rotate(-90 70 70)"><title>${esc(tip)}</title></circle>`;
       segs += it.href
         ? `<a class="donut-seg" href="${esc(it.href)}" aria-label="${esc(tip)}">${circle}</a>`
@@ -107,7 +107,7 @@
       const pct = total > 0 ? Math.round((it.value / total) * 100) : 0;
       const tag = it.href ? 'a' : 'div';
       const attrs = it.href ? ` href="${esc(it.href)}"` : '';
-      return `<${tag} class="donut-legend-row${it.href ? ' is-link' : ''}"${attrs} title="${esc(it.label)}：${it.value}（${pct}%）${it.href ? ' · 点击下钻' : ''}">
+      return `<${tag} class="donut-legend-row${it.href ? ' is-link' : ''}"${attrs} title="${esc(it.label)}：${it.value}（${pct}%）${it.href ? ' · 点击查看详情' : ''}">
         <span class="legend-dot" style="background:var(${it.color})"></span>
         <span class="legend-label">${esc(it.label)}</span>
         <span class="legend-val">${A.fmtNum(it.value)}</span>

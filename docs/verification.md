@@ -103,6 +103,26 @@
 - **R3 管理员安全配置（2026-12-23）**：归档四张截图——`R3-gitea-login.png`（登录页无注册入口，`DISABLE_REGISTRATION=true`）、`R3-gitea-admin-users.png`（管理后台 6 个账号，`gitadmin` 为管理员；经 localhost 访问时的 ROOT_URL 提示属正常）、`R3-grafana-users.png`（仅 `admin`，`GF_USERS_ALLOW_SIGN_UP=false`）、`R3-portal-lockout-429.png`（已存在账号 `teacher` 前 5 次 `HTTP 401`、第 6 次 `HTTP/2 429` + `retry-after: 600` + 「登录失败次数过多，请 10 分钟后再试」；不存在的用户名不计数以防枚举/恶意锁定；验证后已清理锁定记录 `DELETE 1`）。Gitea 无内置失败锁定，以关闭公开注册 + 管理员建号 + 强口令控制，如实记录。
 - **剩余**：R2/R8 书面说明；任务书试点规模、Git 仓库与核心 0 行改动证据、磁盘写满/证书过期演练、论文/视频/周报。
 
+## 门户客户化改造验证（2026-12-23，WSL2 全栈）
+
+- **变更前备份**：Windows 源码 `backups/ai-edu-platform-pre-role-ui-20261223-0110.tar.gz`（880,118 B）、WSL 源码 `backups/ai-edu-platform-wsl-pre-role-ui-20261223-0110.tar.gz`（948,663 B，并另存 `~/ai-edu-platform-pre-role-ui-20261223-0110.tar.gz`）、运行库 `backups/ai_edu-runtime-20261223-0110.dump`（1,180,764 B，sha256 `d4ff9793…dfa9`，与 WSL 定时备份一致）。
+- **角色页面收窄**：`frontend/assets/app.js` 的 `ROUTES` 增加 `allowedRoles`，导航与 `Ctrl+K` 快捷搜索按角色过滤，直接访问无权页面（如学生访问 `#/ops`、教师访问 `#/users`、管理员访问 `#/events`）自动跳转 `#/overview`；删除「事件流」「架构与验收」两个页面及对应视图函数。
+  - 学生导航 5 项：首页 / 学习记录 / 代码与作业 / 测评结果 / 在线考试；
+  - 教师导航 5 项：首页 / 学习记录 / 学生账号 / 代码与作业 / 测评结果（含仓库详情、学生详情）；
+  - 管理员导航 4 项：首页 / 系统状态 / 用户管理 / 操作日志。
+- **首页按角色展示**：管理员工作台（用户统计 + 快捷入口）、教师班级概况（学生账号/学习记录/14 天提交/自动检查/测评 + 活跃学生）、学生个人概览（本人学习记录、提交、测评、考试与本人账号）；状态条显示「学习平台 / 数据库 / 实验服务」。
+- **界面术语客户化**：`core.js` / `charts.js` / `views.js` / `app.js` / `index.html` 将「学习信号」改「学习记录」、「派生」改「生成」、「下钻」改「查看详情」、「三态判分」改「自动测评」、结论改「通过 / 未通过 / 待确认」、`CI` 改「自动检查」、`Gitea` 改「代码托管平台」、`幂等 / 只追加 / 载荷 / 原始 JSON / RBAC / CSRF / RTO / RPO / P95 / Actions / STEP` 等改为客户可读中文；详情抽屉不再展示原始 JSON；权限矩阵仅显示中文功能名与角色，不显示权限编码；角色下拉不显示英文角色码。
+- **验证记录**：`node --check` 4 个 JS 文件均通过；前端 6 个文件已同步 WSL 并逐字节核对；`curl -sk https://localhost/portal/` 返回新版页面（标题「首页 · AI_EDU 学习平台」），`app.js` 含 `routeAllowed`；用无头 Chrome（CDP）分别以 `admin`、`teacher`、`alice` 登录回归：三角色导航与预期一致、首页三分支正常渲染、受限地址均自动回到 `#/overview`；逐页访问管理员（首页/用户管理/操作日志/系统状态）、教师（首页/学习记录/学生账号/学生详情/代码与作业/仓库详情/测评结果）、学生（首页/学习记录/代码与作业/仓库详情/测评结果/在线考试）均无 JS 异常；抽取页面文本复查，已无「信号 / 派生 / 下钻 / 三态 / PASS / FAIL / Gitea / CI / JSON / RTO / RPO / P95 / Actions」等残留术语（代码托管平台登录页仍由 Gitea 提供，不在门户内展示产品名）。
+
+## 等保 R2/R8 书面说明与证据补充验证（2026-12-23 上午）
+
+- **R2 同宿主隔离**：`deploy/compose/docker-compose.yml` 将 Gitea `3000/SSH`、Prometheus `9090`、Alertmanager `9093`、Grafana `3001` 宿主机端口绑定改为 `127.0.0.1`（PostgreSQL 原已仅 `127.0.0.1:5432`）；书面说明与多机部署内网 TLS 方案见 `reports/security-evidence/R2-intranet-isolation.md`，`docs/security-baseline.md` 2.3/R2 已更新为「符合（同宿主隔离，已整改）」。**待 WSL 重建**：运行 `docker compose -f deploy/compose/docker-compose.yml up -d` 后执行 `ss -lntp` 确认 3000/2222/9090/9093/3001 仅监听 `127.0.0.1`；Grafana 经 Nginx `/monitor/` 访问不受影响。
+- **R8 可信计算**：新增 `reports/security-evidence/R8-trust-computing.md`（WSL2 无 vTPM/可信根 → 暂不符合，列明补偿措施与机房 Secure Boot/vTPM 整改要求、风险接受理由）；`docs/security-baseline.md` 4.6.1/R8 已更新为「暂不符合（依赖机房，已书面说明）」。等保台账 R1–R8 全部闭环或书面说明（8/8）。
+- **Grafana 大盘截图**：以管理员 `admin` 登录 `https://localhost/monitor/`，无头 Chrome 截取 `ai-edu-overview` 近 7 天大盘（服务可用率 99.87%、在库事件数 2、HTTP 请求速率与 5xx、接口延迟 P50/P95/P99、主机 CPU/内存/磁盘、Loki 日志），归档 `reports/security-evidence/grafana-dashboard-20261223/grafana-ai-edu-overview-20261223.png`（193,285 B）。
+- **cAdvisor 核验（未闭环）**：`http://localhost:9090/api/v1/targets` 当前 8 个 target 均 up，但无 `job="cadvisor"`；`/api/v1/status/config` 显示运行配置不含 `cadvisor` job，`POST /-/reload` 仍无变化——运行中的 Prometheus 容器挂载的是旧配置文件。需在 WSL 执行 `docker compose -f deploy/compose/docker-compose.yml up -d --force-recreate prometheus cadvisor` 后再验证 `up{job="cadvisor"}` 与容器面板并补截图。
+- **主机规格补齐**：从 WSL `/proc` 与 `reports/security-evidence/20261222T150148Z/00-system.txt` 补全：Intel i9-14900HX、`nproc=32`、内存 15GiB + Swap 4GiB、Ubuntu 24.04.5、内核 `6.18.58.1-microsoft-standard-WSL2`；`docs/capacity-plan.md` 新增 §2.1 说明实测环境高于 4C8G 假设及版本信息（k6 v2.4.0）。
+- **新增文档**：`docs/ai-usage-log.md`（AI 工具使用记录）、`docs/data-compliance.md`（数据合规与隐私保护说明）、`docs/weekly-reports/{README,2026-12-21,2026-12-23}.md`（周报补录）；`README.md` 补充端口回环/备份工具偏离说明与 `users.example.json` 演示口令警示；`docs/taskbook-checklist.md` 更新各条状态并新增「第十节 第四轮补齐记录」。
+
 ## 常用验证命令（WSL2 仓库根目录）
 
 ```bash

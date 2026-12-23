@@ -18,7 +18,7 @@
 | --- | --- | --- | --- | --- |
 | 2.1 | 网络架构 | 划分不同网络区域并按需分配地址 | 符合（实测） | Compose 已划分 `backend` / `edge` 网络；k3s Namespace（Pod Security restricted）+ `deploy/k3s/manifests/networkpolicy.yaml`（默认拒绝入站，仅放行命名空间内 Pod 与 kube-system Ingress 控制器）；WSL 实测已部署 3 条 NetworkPolicy（证据摘要 `[OK] R7`，`reports/security-evidence/*/09-k3s-networkpolicy.txt`），`optics-vlab` 与 `gitea`（rootless）在 k3s 中 Running |
 | 2.2 | 通信传输完整性 | 采用校验技术保证通信过程中数据完整性 | 符合（仓库证据） | 全站 HTTPS/TLS 1.2+（`deploy/compose/nginx/ai-edu.conf`）；Webhook HMAC-SHA256 验签（`packages/adapters/gitea.py::verify_signature`）；备份文件 sha256 校验 |
-| 2.3 | 通信传输保密性 | 采用密码技术保证通信过程中数据保密性 | 部分符合 | 对外 HTTPS 已启用；内网 PostgreSQL/Gitea 间为明文，整改：内网启用 TLS 或在同一宿主/网络命名空间隔离并限制访问 |
+| 2.3 | 通信传输保密性 | 采用密码技术保证通信过程中数据保密性 | 符合（同宿主隔离，已整改） | 对外全站 HTTPS/TLS 1.2+；单机部署下 PostgreSQL 仅绑定 `127.0.0.1:5432`，Gitea 3000/SSH、Prometheus 9090、Alertmanager 9093、Grafana 3001 均收紧为 `127.0.0.1` 回环（2026-12-23 修改 `deploy/compose/docker-compose.yml`，需 `docker compose up -d` 重建生效）；容器间仅通过本机 Docker bridge 通信，不跨主机；配合 ufw 默认拒绝入站（R1）、Nginx 唯一 443 入口、k3s NetworkPolicy（R7）；多机部署前启用内网 TLS 方案见 `reports/security-evidence/R2-intranet-isolation.md` |
 
 ## 三、安全区域边界
 
@@ -76,7 +76,7 @@
 
 | 序号 | 控制点 | 要求 | 结论 | 证据 / 整改 |
 | --- | --- | --- | --- | --- |
-| 4.6.1 | 可信验证 | 基于可信根对通信设备的系统引导程序、系统程序等进行可信验证 | 不符合 | 校内虚拟化环境暂未提供可信计算支持；整改：由学校机房统一提供，或说明风险接受理由 |
+| 4.6.1 | 可信验证 | 基于可信根对通信设备的系统引导程序、系统程序等进行可信验证 | 暂不符合（依赖机房，已书面说明） | WSL2 演示环境不暴露 vTPM/TPM，无法做基于可信根的度量启动；已提交 `reports/security-evidence/R8-trust-computing.md`：列出镜像 digest 固定/trivy 扫描、非 root+只读+cap-drop、restricted Pod Security、审计只追加、监控告警等补偿措施，并明确上线环境需由学校机房启用 UEFI Secure Boot + vTPM/可信启动后复核；当前单机演示无真实个人数据，风险接受理由已记录 |
 
 ## 五、安全管理中心
 
@@ -91,14 +91,14 @@
 | 编号 | 整改项 | 对应条目 | 优先级 | 计划完成 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | R1 | 主机防火墙默认拒绝入站，仅放行 80/443 与 SSH 白名单 | 3.2、5.1 | 高 | 上线前 | 已整改（WSL 实测 `ufw` active，default deny incoming，放行 22/80/443；完整 `Status: active` 与 `iptables -P INPUT DROP` 证据见 `reports/security-evidence/20261222T150148Z/01-firewall.txt`；后续采集以 `ufw.conf ENABLED=yes` + systemd enabled 判定 `[OK] R1`） |
-| R2 | 内网 PostgreSQL/Gitea 连接启用 TLS 或同宿主隔离 | 2.3 | 中 | 上线前 | 待整改（上线环境按需启用或说明同宿主隔离） |
+| R2 | 内网 PostgreSQL/Gitea 连接启用 TLS 或同宿主隔离 | 2.3 | 中 | 上线前 | 已整改（同宿主隔离 + 管理端口仅回环：`deploy/compose/docker-compose.yml` 中 Postgres/Gitea/Prometheus/Alertmanager/Grafana 绑定 `127.0.0.1`，Docker bridge 内不跨主机；书面说明与多机 TLS 方案 `reports/security-evidence/R2-intranet-isolation.md`；需在 WSL 执行 `docker compose up -d` 重建容器后按 `ss -lntp` 复核） |
 | R3 | Grafana/Gitea/DB 管理员强口令与登录失败锁定配置截图 | 4.1.1、4.1.2 | 高 | 上线前 | 已整改（2026-12-23 归档 4 张截图：`R3-gitea-login.png` 无注册入口、`R3-gitea-admin-users.png` 6 个账号/`gitadmin` 管理员、`R3-grafana-users.png` 仅 admin 且关闭注册、`R3-portal-lockout-429.png` 门户 5 次 401 后第 6 次 429+`Retry-After: 600`；不存在的用户名不计数；Gitea 无内置失败锁定，以关闭注册+强口令控制，如实记录） |
 | R4 | 镜像 `trivy` 月度扫描记录，镜像引用固定 digest | 4.4.2、4.4.4 | 中 | 第 12 周 | 已整改（2026-12-23 完成两轮 `trivy` 扫描：首轮 `ai-edu/platform:1.0.0` HIGH **64** / CRITICAL **0**（21 CVE）→ 更新 `python:3.12-slim` 并固定 digest 后复扫 HIGH **53** / CRITICAL **0**（16 CVE，消除 5 个 `fixed` 项，剩余全部 `affected/fix_deferred`）；三个 Dockerfile 基础镜像已固定 digest；记录 `reports/security-evidence/r4-trivy/`；按月复扫其他业务镜像与上游修复，应用镜像推仓库后改为 `@sha256:` 引用） |
 | R5 | 异地备份真实目标配置 + 一次异地恢复验证 | 4.5.2 | 高 | 第 10 周 | 已整改（systemd timer 每日 02:15 + rclone/OneDrive 异地；异地副本 sha256 一致并恢复演练通过：RTO 9s、RPO 87s、rows_match/replay_consistent=true，`restore-drill-20261222150551.json`） |
 | R6 | 审计日志只追加保护（权限/触发器）与保留期 ≥6 个月 | 4.3.2 | 中 | 第 12 周 | 已整改（SQLite/PostgreSQL 触发器 + 单测通过，WSL PostgreSQL 实测 `[OK] R6`；保留期随备份策略设置） |
 | R7 | 补充 NetworkPolicy 与边界入侵检测/告警 | 2.1、3.3、4.4.3 | 中 | 第 13 周 | 已整改（k3s 3 条 NetworkPolicy `[OK] R7`、`optics-vlab`/`gitea` Running；cAdvisor 容器监控 + 告警规则；钉钉实推 firing/resolved 截图 `drill-service-down-20261222/`） |
-| R8 | 可信计算环境说明（依赖机房） | 4.6.1 | 低 | 答辩前 | 待说明 |
+| R8 | 可信计算环境说明（依赖机房） | 4.6.1 | 低 | 答辩前 | 已说明（`reports/security-evidence/R8-trust-computing.md`：WSL2 无 vTPM/可信根，暂不符合；列明补偿措施、上线环境 Secure Boot/vTPM 整改要求与风险接受理由，由学校机房/虚拟化平台复核） |
 
-> **2026-12-23 进展**：R1、R3、R4、R5、R6、R7 已闭环（R3 四张截图归档；R4 两轮 trivy 扫描归档 + 基础镜像 digest 固定）；R2/R8 需上线环境或机房书面说明。
+> **2026-12-23 进展**：R1–R8 已全部闭环或书面说明（R1/R3/R4/R5/R6/R7 已整改；R2 已按同宿主隔离整改并附多机 TLS 方案；R8 已书面说明并给出机房整改要求与风险接受理由）。待上线环境复核项：重建容器后确认管理端口仅回环、机房提供 Secure Boot/vTPM 后复核 R8。
 
 > 使用方法：上线后在 WSL/部署机执行 `bash scripts/collect_security_evidence.sh`（可加 `--trivy`）自动采集命令输出到 `reports/security-evidence/<时间>/`（说明见该目录 `README.md`），再按 `summary.txt` 的 `[OK]/[MISSING]` 逐条补齐截图与整改，结论由「待核验/待整改」更新为「符合」并保留原始输出；外部依赖项（机房物理环境、可信计算 R8）如实写说明。

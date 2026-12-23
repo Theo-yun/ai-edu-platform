@@ -49,18 +49,18 @@
 
 | # | 任务书要求 | 现状与证据 | 状态 | 缺口 / 优化 |
 | --- | --- | --- | --- | --- |
-| 5.1 | Prometheus + Grafana 监控主机、容器、接口延迟与错误率 | 主机：node-exporter；接口延迟/错误率：`ai_edu_http_request_duration_seconds` / `ai_edu_http_requests_total` + Grafana 面板；探活：blackbox（HTTP + TLS 证书有效期）；**容器维度无 cAdvisor 等指标** | 🟡 | 增加 cAdvisor（或 kubelet/cAdvisor 指标）服务 + Prometheus job + Grafana 容器 CPU/内存/网络/重启面板；现有面板只有主机 + 应用层 |
+| 5.1 | Prometheus + Grafana 监控主机、容器、接口延迟与错误率 | 主机：node-exporter；接口延迟/错误率：`ai_edu_http_request_duration_seconds` / `ai_edu_http_requests_total` + Grafana 面板；探活：blackbox（HTTP + TLS 证书有效期）；cAdvisor 服务、Prometheus `cadvisor` job、Grafana `ai-edu-containers` 面板已写入配置；运行中的 Prometheus 容器尚未加载新配置（`up{job="cadvisor"}` 无目标），需在 WSL 重建 `prometheus`/`cadvisor` 容器后验证 | 🟡 | 已补 Grafana 平台总览大盘截图 `reports/security-evidence/grafana-dashboard-20261223/`；待 WSL 执行 `docker compose up -d --force-recreate prometheus cadvisor` 后确认 targets up 并补容器面板截图 |
 | 5.2 | Loki 集中收集日志 | `loki` + `promtail`（抓 Docker 容器日志，标签 service=ai-edu/optics-vlab/gitea/nginx），Grafana logs 面板；保留期 7 天 | ✅ | — |
 | 5.3 | 告警推送到企业微信、钉钉或邮件 | Alertmanager → `alert-relay:9095`（支持 wecom / dingtalk markdown、`ALERT_WEBHOOK_URL`）；Prometheus 告警规则覆盖服务宕机、5xx、P95、Webhook 验签失败、磁盘、备份过期、证书将过期、容器异常。**WSL 实测已接通钉钉自定义群机器人**（`.env`：`ALERT_MODE=dingtalk` + Webhook 地址，不入库）：停 `optics-vlab` 后收到 `AI_EDU 告警 [firing] 共 1 条`（`ServiceDown`、critical、`optics-vlab:8090`），恢复后收到 `[resolved]`，截图归档 `reports/security-evidence/drill-service-down-20261222/` | ✅ | 可选：学校若开放企业微信自定义机器人可切换 `ALERT_MODE=wecom`；后续可加邮件通道 |
 | 5.4 | 数据库每日自动备份并异地保存一份 | `deploy/backup/backup.sh`：`pg_dump -Fc` + sha256 + `pg_restore --list` + 清理 + `rclone` 异地 + textfile 指标；`restore.sh`、`drill.sh`；**WSL 已安装 systemd `ai-edu-backup.service` + `ai-edu-backup.timer`（每日 02:15、Persistent）**，首次手动运行 `status=0/SUCCESS` 生成 `/var/backups/ai-edu/ai_edu_20261222T150433Z.dump`（1.2M）+ `.sha256`；`/etc/default/ai-edu-backup` 配置 `BACKUP_RCLONE_REMOTE=ai-edu-onedrive:.../OneDrive/ai-edu-offsite`，异地副本同文件已同步，`systemctl list-timers` 显示下次触发 | ✅ | 已用 `systemctl start` 手动验证；次日 02:15 自动触发后可再 `journalctl -u ai-edu-backup.service` 复核一次 |
 | 5.5 | 每月做一次恢复演练并记录用时 | **3 次演练**：本地 2 次（2026-12-17/18 UTC）RTO **7s / 7s**、RPO **7s / 8s**，events 35/35、signals 16/16、identities 5/5；**异地副本 1 次（2026-12-22）**：从 OneDrive 取回备份校验 sha256 一致，RTO **9s**、RPO **87s**，events 37/37、signals 18/18、identities 5/5，`rows_match=true`、`replay_consistent=true`（`restore-drill-20261222150551.json`）；`docs/backup-restore-drill.md`、`reports/generated/restore-drill-report-20261218.md` | ✅ | 3 次演练为集中实测；后续按月演练并留记录（可配 `0 3 1 * *` drill） |
-| 5.6 | k6 在线考试压测并与 `docs/capacity-plan.md` 实测结论对照 | 首轮 200VU/5m 因 Nginx 限流 45.18% 503（已如实记录并定位）；调 `/api/v1/exams/` 独立限流后复测：P95 **24.82ms**、错误率 **0.00%**、checks 100%（47009/47009）、k6 exit 0；`docs/capacity-plan.md` §5、`reports/generated/loadtest-report-20261218.md`、`k6-summary-*.json` | ✅ | 主机规格仍写「待补 `nproc/free` 实测值」；补齐 `nproc`、`free -h`、Docker/k6 版本截图或输出 |
+| 5.6 | k6 在线考试压测并与 `docs/capacity-plan.md` 实测结论对照 | 首轮 200VU/5m 因 Nginx 限流 45.18% 503（已如实记录并定位）；调 `/api/v1/exams/` 独立限流后复测：P95 **24.82ms**、错误率 **0.00%**、checks 100%（47009/47009）、k6 exit 0；`docs/capacity-plan.md` §5、`reports/generated/loadtest-report-20261218.md`、`k6-summary-*.json` | ✅ | 已补 WSL 实测主机规格（Intel i9-14900HX、`nproc=32`、15GiB+Swap 4GiB、Ubuntu 24.04.5，`docs/capacity-plan.md` §2.1）与 k6 v2.4.0 版本；实测环境高于 4C8G 假设，4C8G 目标机型仍需复测；Docker Engine 版本以现场 `docker version` 输出为准 |
 
 ### 6. 安全基线
 
 | # | 任务书要求 | 现状与证据 | 状态 | 缺口 / 优化 |
 | --- | --- | --- | --- | --- |
-| 6.1 | 对照 GB/T 22239-2019 二级要求（身份鉴别、访问控制、安全审计、入侵防范、数据备份恢复等）完成技术自查与整改，为虚拟仿真实验等保测评准备技术材料 | `docs/security-baseline.md` 已按控制点逐条列结论；证据采集脚本 `scripts/collect_security_evidence.sh` 与 `reports/security-evidence/<时间>/` 已落地。**本轮闭环：R1 ufw active（放行 22/80/443）、R3 管理员安全配置四张截图（Gitea 登录页无注册、Gitea 管理后台 6 账号、Grafana 仅 admin、门户 5 次失败后 429+Retry-After）、R4 trivy 两轮扫描与基础镜像固定 digest（HIGH 64→53、CRITICAL 0）、R5 timer+OneDrive 异地备份与异地恢复演练（RTO 9s/RPO 87s）、R6 PostgreSQL 审计只追加触发器、R7 3 条 NetworkPolicy + 钉钉告警实推**（最新摘要 R1/R6/R7 `[OK]`、R5 已人工验证、告警已配置）；R2/R8 待上线环境或机房说明 | 🟡（6/8 已闭环：R1/R3/R4/R5/R6/R7） | 继续：R2/R8 写说明；重跑总证据并归档 ufw/钉钉截图 |
+| 6.1 | 对照 GB/T 22239-2019 二级要求（身份鉴别、访问控制、安全审计、入侵防范、数据备份恢复等）完成技术自查与整改，为虚拟仿真实验等保测评准备技术材料 | `docs/security-baseline.md` 已按控制点逐条列结论；证据采集脚本 `scripts/collect_security_evidence.sh` 与 `reports/security-evidence/<时间>/` 已落地。**本轮闭环：R1 ufw active（放行 22/80/443）、R3 管理员安全配置四张截图（Gitea 登录页无注册、Gitea 管理后台 6 账号、Grafana 仅 admin、门户 5 次失败后 429+Retry-After）、R4 trivy 两轮扫描与基础镜像固定 digest（HIGH 64→53、CRITICAL 0）、R5 timer+OneDrive 异地备份与异地恢复演练（RTO 9s/RPO 87s）、R6 PostgreSQL 审计只追加触发器、R7 3 条 NetworkPolicy + 钉钉告警实推**（最新摘要 R1/R6/R7 `[OK]`、R5 已人工验证、告警已配置）；R2 已提交同宿主隔离说明与多机 TLS 方案（`R2-intranet-isolation.md`），R8 已提交可信计算环境说明（`R8-trust-computing.md`） | ✅（8/8：R1/R3/R4/R5/R6/R7 已整改，R2 已整改+说明，R8 已书面说明） | 上线环境复核：重建容器后确认管理端口仅回环；机房提供 Secure Boot/vTPM 后复核 R8 |
 | 6.2 | 全站 HTTPS | Nginx TLS 1.2+、HTTPS 跳转、自签/校内证书脚本 `scripts/gen-selfsigned.sh`；Compose 所有入口经 Nginx 443（Prometheus 等仅内网） | ✅ | 生产换正式证书；把 `openssl s_client` 输出留作等保证据 |
 | 6.3 | 最小权限 | 容器非 root（10001/10002/10003）、`read_only`、`cap_drop: ALL`、`no-new-privileges`；k3s `restricted` Pod Security；测评沙箱非 root + 只读 + 无网络；RBAC 三角色 + 最小权限 + 学生数据范围隔离 | ✅ | — |
 | 6.4 | 密钥不进代码仓库 | `.gitignore` 忽略 `.env`、`data/`、`reports/generated/`；Compose 从环境变量取值；Helm `existingSecret`、K8s Secret；仓库扫描未见真实密钥（示例均为 `change-me` 占位）；`users.example.json` 为演示口令 | ✅ | `users.example.json` 的示例密码建议注明「仅演示，必须首登改密/替换」；`reports/generated/k3s-*.json` 含 WSL 内网 IP，已被 ignore，公开仓库不要提交 |
@@ -77,7 +77,7 @@
 | 成果 | 现状 | 状态 |
 | --- | --- | --- |
 | ① 基础设施代码仓库（Helm/k8s 清单、CI 模板、监控面板配置，敏感信息抽离） | 本目录即交付物：`deploy/helm`、`deploy/k3s`、`ci_templates`、`deploy/compose/grafana/dashboards`、`deploy/compose/prometheus`；凭据均占位/Secret | ✅（但**无 git 仓库**，还不是真正「仓库」形态，见基本要求 2） |
-| ② Grafana 监控大盘与告警演练记录 | 大盘 JSON 有（`ai-edu-overview.json`、`ai-edu-containers.json`），数据源自动配置；**告警演练记录已有**（钉钉 firing/resolved 截图 + 时间线 `reports/security-evidence/drill-service-down-20261222/`）；仍缺 Grafana 大盘截图 | 🟡 |
+| ② Grafana 监控大盘与告警演练记录 | 大盘 JSON 有（`ai-edu-overview.json`、`ai-edu-containers.json`），数据源自动配置；**告警演练记录已有**（钉钉 firing/resolved 截图 + 时间线 `reports/security-evidence/drill-service-down-20261222/`）；已归档 Grafana 平台总览大盘截图 `reports/security-evidence/grafana-dashboard-20261223/`（服务可用率 99.87%、HTTP/请求延迟/主机/Loki 日志；容器资源大盘待 cAdvisor 生效后补图） | ✅（总览大盘）/ 🟡（容器面板） |
 | ③ 恢复演练报告（RTO、RPO 实测值） | `reports/generated/restore-drill-report-20261218.md` + `docs/backup-restore-drill.md` | ✅ |
 | ④ 压测报告 | `reports/generated/loadtest-report-20261218.md` + `docs/capacity-plan.md` §5 | ✅ |
 | ⑤ Runbook | `docs/runbook.md` | ✅ |
@@ -96,11 +96,11 @@
 | 2 | 遵守 CLAUDE.md 七条铁律与开发规范 | `CLAUDE.md` 完整列出七条铁律及落地位置（`docs/architecture.md` §4 对应到代码）；规范中「独立分支/提交信息」因无 git 无法验证 | ✅（铁律）/ 🟡 |
 | 2 | `make check`、`make test` 必须通过 | 本机 `pytest` **34 passed**、`ruff check` 全部通过；WSL 因 `python` 不存在曾报错，本轮已修 Makefile 自动回退 `python3`（`make docker-seed-users` 同步新增） | ✅ |
 | 2 | 新增功能必须附自动化测试 | 34 个测试覆盖事件/信号/重放/判分/适配器/执行器/HTTP/RBAC/用户/审计/OAuth | ✅ |
-| 2 | 每周一提交周报（本周完成、指标变化、问题、下周计划） | 仓库中未见周报文件 | ❌（另交/补） |
+| 2 | 每周一提交周报（本周完成、指标变化、问题、下周计划） | 已补录 `docs/weekly-reports/2026-12-21.md`、`2026-12-23.md`（含本周完成、指标变化、问题、下周计划），后续按周持续补充 | ✅（补录） |
 | 2 | 每两周与指导教师当面检查一次可运行版本 | 过程性，无记录文件 | ⏳ |
-| 3 | 在开发日志中记录 AI 工具用途 | 仓库中未见 AI 使用记录；`docs/change-log.md` 只记生产变更，不是 AI 使用日志 | ❌（补一份简短 `docs/ai-usage-log.md` 即可） |
+| 3 | 在开发日志中记录 AI 工具用途 | 已补 `docs/ai-usage-log.md`（工具、使用场景、人工核验、数据安全约束、未使用 AI 的部分） | ✅ |
 | 3 | 答辩能解释所提交代码并现场完成小改动 | 个人准备 | ⏳ |
-| 4 | 数据合规（知情同意、脱敏或保密协议；公开数据虚构/公开） | 当前演示身份（林晓等）、仓库均为虚构；**无知情同意/脱敏说明文件** | 🟡（补数据合规说明） |
+| 4 | 数据合规（知情同意、脱敏或保密协议；公开数据虚构/公开） | 已补 `docs/data-compliance.md`：说明当前数据均为虚构、字段最小化、权限/审计/备份措施，以及真实试点前知情同意、脱敏、备份加密、账号回收流程 | ✅（演示环境）/ 🟡（真实试点前按文档执行） |
 | 5 | 诚实报告（测试规模与条件、未达标如实报告、不报最好一次） | `docs/verification.md` 区分实测/待观测，记录了首轮压测 45.18% 503 的失败与整改后复测；判分自测含失败/未判定样例 | ✅（个别项的测试条件待补，如主机 `nproc/free`） |
 
 ## 四、主要技术指标（任务书「2. 主要技术指标」）
@@ -121,26 +121,26 @@
 | 工具 | 是否采用 | 说明 |
 | --- | --- | --- |
 | Linux / Docker / k3s / Helm / Gitea + Gitea Actions / PostgreSQL / Prometheus / Grafana / Loki / Nginx / k6 / Shell 与 Python 脚本 | ✅ | 全部落地（k3s 在 WSL2 实测；Compose 为日常运行栈） |
-| restic 或 pgBackRest | ❌ 未采用 | 实际使用 `pg_dump -Fc` + `pg_restore` + sha256 + `rclone` 异地（功能等价且已在 WSL 实测恢复）。建议在论文/README 说明此偏离，或按任务书补充 pgBackRest/restic |
+| restic 或 pgBackRest | ❌ 未采用 | 实际使用 `pg_dump -Fc` + `pg_restore` + sha256 + `rclone` 异地（功能等价且已在 WSL 实测恢复）；README「端口与备份说明」已注明偏离原因与后续接入 pgBackRest 的条件 |
 
 ## 六、优先补齐顺序（建议）
 
 **P0（直接对应硬性指标/成果，答辩前必须补）**
-1. **等保证据与整改闭环**：~~R1 防火墙、R3 管理员安全配置截图、R4 trivy 扫描与 digest 固定、R5 异地备份、R6 审计只追加、R7 NetworkPolicy~~ 已闭环（2026-12-22/23）；剩余 **R2/R8 书面说明**。
+1. **等保证据与整改闭环**：R1–R8 已全部闭环或书面说明（2026-12-23，R2 同宿主隔离 + 多机 TLS 方案、R8 机房依赖说明）；上线环境按说明复核。
 2. **四场景演练留痕**：服务宕机已演练（钉钉 firing/resolved）；剩余磁盘写满、证书过期两场景，数据库恢复已有 3 次演练。
 3. **真实试点规模与运营数据**：Gitea 建 ≥5 个在研项目仓库、≥50 个实名账号（`bootstrap_gitea.py` + `identities`），持续记录服务人数/仓库数/CI 次数/可用率；重新导出一份 CI 覆盖率与排队 P95 报告。做不到真实规模时在论文如实报告演示规模与原因。
 4. **Git 仓库与「核心 0 行改动」证据**：初始化 git（分支配开发、提交历史）；保留接入 Gitea 适配器前后 `packages/ai_edu/` 无改动的记录（或如实说明证据方式）。
 5. **每日备份 + 异地保存 + 告警真实推送**：~~配置并验证全链路（异地副本恢复、钉钉收到告警与恢复通知）~~ 已完成（2026-12-22）。
-6. **论文、演示视频、周报、AI 使用记录、数据合规说明**：另交材料 / 补简短文档。
+6. **论文、演示视频**：另交材料；周报、AI 使用记录、数据合规说明已补录在 `docs/weekly-reports/`、`docs/ai-usage-log.md`、`docs/data-compliance.md`。
 
 **P1（技术完善）**
 7. k3s 补 `optics-vlab` 的 Helm/Kustomize 清单并部署；实测 k3s 内 Gitea。
 8. 新增 cAdvisor 容器监控并补 Grafana 面板（容器 CPU/内存/网络/重启）。
 9. CI 模板补构建产物（Python wheel 构建与产物归档；C++ 可选覆盖率）；C++ 模板本轮新增的 pre-commit 与邮箱提示记得重传 Gitea 验证。
-10. 补 `docs/capacity-plan.md` 主机规格（`nproc`/`free -h`）与版本信息。
+10. ~~补 `docs/capacity-plan.md` 主机规格（`nproc`/`free -h`）与版本信息~~ 已补（2026-12-23，见 §2.1；4C8G 目标机型仍需复测）。
 
 **P2（细节一致）**
-11. `users.example.json` 示例口令标注/替换；README 的「restic/pgBackRest」偏离说明；`docs/verification.md` 与 `docs/taskbook-checklist.md` 状态随整改同步更新。
+11. ~~`users.example.json` 示例口令标注/替换；README 的「restic/pgBackRest」偏离说明；`docs/verification.md` 与 `docs/taskbook-checklist.md` 状态随整改同步更新~~ 已完成（2026-12-23）。
 
 ## 七、本轮顺带完成的小修
 
@@ -175,4 +175,18 @@
 | R4 复扫与固定 digest | 复扫 `python:3.12-slim` 并重建 `ai-edu` 镜像（新基础镜像 digest `sha256:d34834…e7eb70c14`），trivy 复扫：HIGH **64→53**、CRITICAL **0**、去重 CVE 21→16，消除 5 个 `fixed` 项（openssl/libssl 2 项、libzstd1、glibc、shadow），剩余 16 个全部 `affected/fix_deferred`；三个 Dockerfile 的 `FROM` 固定为该 digest 并注明升级步骤 | `reports/security-evidence/r4-trivy/R4-trivy-ai-edu-platform-20261223-after-base-update.txt`、`r4-trivy/README.md`、`deploy/Dockerfile.{ai-edu,optics-vlab,alert-relay}` | ✅ |
 | 证据采集收尾 | 修复镜像摘要 WARN 误报（过滤命令行回显 `#/$` 行、优先 `docker compose config --images`）；cAdvisor 镜像改走 DaoCloud 镜像源；修复 `sudo -n ufw` 缓存过期导致 R1 误报（改为同时读 `/etc/ufw/ufw.conf` + `systemctl` 状态判定）；R5 在检出 timer + rclone remote 时自动判 `[OK]` | 最新摘要 R1/R5/R6/R7/告警均为 `[OK]`，仅镜像 digest 为 `[INFO]` | ✅ |
 
-> 截至本轮，等保台账 R1/R3/R4/R5/R6/R7 已闭环；剩余：R2/R8 说明；任务书层面剩余：试点规模 ≥5 仓库/≥50 实名账号与长期运营数据、Git 仓库初始化与「核心 0 行改动」diff 证据、磁盘写满/证书过期两场景演练、论文/视频/周报等材料。
+> 截至本轮，等保台账 R1–R8 已全部闭环或书面说明；任务书层面剩余：试点规模 ≥5 仓库/≥50 实名账号与长期运营数据、Git 仓库初始化与「核心 0 行改动」diff 证据、磁盘写满/证书过期两场景演练、cAdvisor 容器监控运行验证、论文/视频等材料。
+
+## 十、第四轮补齐记录（2026-12-23 上午）
+
+| 缺口 | 本轮完成 | 证据 / 留档 | 状态 |
+| --- | --- | --- | --- |
+| 6.1 等保 R2 内网隔离 | Compose 将 Gitea 3000/SSH、Prometheus 9090、Alertmanager 9093、Grafana 3001 收紧为 `127.0.0.1` 回环绑定（Postgres 原已仅回环）；撰写同宿主隔离说明，含 Docker bridge 隔离、ufw、NetworkPolicy 与多机部署内网 TLS 方案 | `reports/security-evidence/R2-intranet-isolation.md`、`deploy/compose/docker-compose.yml`、`docs/security-baseline.md` 2.3/R2 | ✅（需 WSL 重建容器后 `ss -lntp` 复核） |
+| 6.1 等保 R8 可信计算 | 提交书面说明：WSL2 无 vTPM/可信根，暂不符合；列明镜像 digest、trivy、最小权限、restricted、审计等补偿措施，以及机房 Secure Boot/vTPM 整改要求与风险接受理由 | `reports/security-evidence/R8-trust-computing.md`、`docs/security-baseline.md` 4.6.1/R8 | ✅（已说明） |
+| 成果② Grafana 大盘截图 | 管理员登录 Grafana，截取「AI_EDU 平台总览」近 7 天大盘（服务可用率 99.87%、HTTP 请求速率与 5xx、接口延迟 P50/P95/P99、主机 CPU/内存/磁盘、Loki 容器日志） | `reports/security-evidence/grafana-dashboard-20261223/` | ✅（容器大盘待 cAdvisor 生效后补图） |
+| 5.1 cAdvisor 核验 | 查询运行中 Prometheus：targets 无 `cadvisor`，运行配置未含 `cadvisor` job（容器挂载旧配置文件）；执行 `/-/reload` 仍无效 | `docs/verification.md` 待办；需 WSL `docker compose up -d --force-recreate prometheus cadvisor` | 🟡（配置已落库，待运行时复核） |
+| 5.6 主机规格 | 从 WSL `/proc` 与历史证据补全：Intel i9-14900HX、`nproc=32`、内存 15GiB+Swap 4GiB、Ubuntu 24.04.5、内核 `6.18.58.1-microsoft-standard-WSL2`；注明高于 4C8G 假设、4C8G 需复测；k6 v2.4.0 | `docs/capacity-plan.md` §2.1 | ✅ |
+| 基本要求 AI 使用记录 | 新增 `docs/ai-usage-log.md`（工具、阶段用途、人工核验、数据约束、未使用 AI 的部分） | `docs/ai-usage-log.md` | ✅ |
+| 基本要求 数据合规 | 新增 `docs/data-compliance.md`（虚构演示数据、字段最小化、权限/审计/备份、真实试点前知情同意与脱敏流程） | `docs/data-compliance.md` | ✅（演示环境） |
+| 基本要求 周报 | 补录 `docs/weekly-reports/2026-12-21.md`、`2026-12-23.md` 与索引 | `docs/weekly-reports/` | ✅（补录） |
+| 偏离说明 | README 补充端口回环、备份工具（`pg_dump` 替代 restic/pgBackRest）说明与示例口令警示 | `README.md` | ✅ |

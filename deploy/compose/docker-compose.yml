@@ -54,8 +54,8 @@ services:
       - /etc/timezone:/etc/timezone:ro
       - /etc/localtime:/etc/localtime:ro
     ports:
-      - "3000:3000"
-      - "${GITEA_SSH_PORT}:22"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${GITEA_SSH_PORT}:22"
     networks: [backend, edge]
 
   gitea-runner:
@@ -143,7 +143,7 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
-    ports: ["9090:9090"]
+    ports: ["127.0.0.1:9090:9090"]
     networks: [backend]
 
   alertmanager:
@@ -153,7 +153,7 @@ services:
     volumes:
       - ./alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_data:/alertmanager
-    ports: ["9093:9093"]
+    ports: ["127.0.0.1:9093:9093"]
     networks: [backend]
 
   node-exporter:
@@ -218,7 +218,7 @@ services:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana_data:/var/lib/grafana
-    ports: ["3001:3000"]
+    ports: ["127.0.0.1:3001:3000"]
     # Nginx 与 Grafana 同在 edge 网络，否则 nginx 启动时解析 upstream grafana 失败（host not found in upstream）
     networks: [backend, edge]
 

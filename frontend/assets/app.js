@@ -1,4 +1,4 @@
-/* AI_EDU 门户应用：登录与会话、角色导航、路由（含下钻路径/查询参数）、面包屑、主题、命令面板、自动刷新 */
+/* AI_EDU 学习平台门户：登录与会话、角色导航、页面路由、面包屑、主题、快捷搜索、自动刷新 */
 (() => {
   'use strict';
 
@@ -6,24 +6,29 @@
   const esc = A.esc;
   const icon = A.icon;
 
-  const TOP = { label: '总览', href: '#/overview' };
+  const TOP = { label: '首页', href: '#/overview' };
   const ROUTES = {
-    overview: { label: '总览', group: '总览', icon: 'overview', title: '平台总览', subtitle: '平台运行状态、事件信号与学习活动一览' },
-    signals: { label: '学习信号', group: '学习数据', icon: 'activity', title: '学习信号', subtitle: '由只追加事件纯函数派生、可追溯、幂等的学习行为信号', parent: TOP },
-    events: { label: '事件流', group: '学习数据', icon: 'stream', title: '事件流', subtitle: '只追加事件表：平台所有学习事实的不可变记录', parent: TOP },
-    accounts: { label: '学习账号', group: '学习数据', icon: 'users', permission: 'accounts.read.all', title: '学习账号', subtitle: '实名账号与学习活动汇总，点击账号进入下钻', parent: TOP },
-    repos: { label: '代码与 CI', group: '教学闭环', icon: 'repo', title: '代码与 CI', subtitle: '仓库活动、持续集成流水线与构建结果', parent: TOP },
-    assessments: { label: '自动测评', group: '教学闭环', icon: 'shield', title: '自动测评', subtitle: '三态判分：PASS / FAIL / UNDETERMINED，判不了转人工', parent: TOP },
-    exam: { label: '在线考试', group: '教学闭环', icon: 'exam', title: '在线考试', subtitle: '从题库获取题目、提交答卷并即时评分', parent: TOP },
-    ops: { label: '运维与监控', group: '平台', icon: 'server', permission: 'ops.read', title: '运维与监控', subtitle: '服务探活、监控告警链路与已实测的运维指标', parent: TOP },
-    users: { label: '用户与权限', group: '平台', icon: 'settings', permission: 'users.manage', title: '用户与权限', subtitle: '账号、角色与访问权限管理（仅管理员）', parent: TOP },
-    audit: { label: '审计日志', group: '平台', icon: 'fileText', permission: 'audit.read', title: '审计日志', subtitle: '登录、用户管理、测评与考试等关键操作的只追加审计记录', parent: TOP },
-    architecture: { label: '架构与验收', group: '平台', icon: 'architecture', title: '架构与验收', subtitle: '系统架构、技术栈与任务书 13 项指标对照', parent: TOP },
-    repo: { label: '仓库详情', hidden: true, icon: 'repo', title: '仓库详情', subtitle: '仓库下钻：CI 结论、贡献者与最近提交 / 构建 / 测评', parent: { label: '代码与 CI', href: '#/repos' } },
-    account: { label: '账号详情', hidden: true, icon: 'user', title: '账号详情', subtitle: '账号下钻：实名信息、活动趋势、仓库与测评记录', parent: { label: '学习账号', href: '#/accounts' } },
+    overview: { label: '首页', group: '首页', icon: 'overview', title: '首页', subtitle: '学习情况与最新动态一览' },
+    signals: { label: '学习记录', group: '学习', icon: 'activity', allowedRoles: ['student', 'teacher'], title: '学习记录', subtitle: '代码提交、自动检查等学习活动记录' },
+    accounts: { label: '学生账号', group: '学习', icon: 'users', permission: 'accounts.read.all', allowedRoles: ['teacher'], title: '学生账号', subtitle: '学生名单与学习情况汇总', parent: TOP },
+    repos: { label: '代码与作业', group: '学习', icon: 'repo', allowedRoles: ['student', 'teacher'], title: '代码与作业', subtitle: '代码仓库、自动检查与提交记录', parent: TOP },
+    assessments: { label: '测评结果', group: '学习', icon: 'shield', allowedRoles: ['student', 'teacher'], title: '测评结果', subtitle: '查看作业测评结果与复核状态', parent: TOP },
+    exam: { label: '在线考试', group: '学习', icon: 'exam', allowedRoles: ['student'], title: '在线考试', subtitle: '在线答题并即时查看成绩', parent: TOP },
+    ops: { label: '系统状态', group: '管理', icon: 'server', permission: 'ops.read', allowedRoles: ['admin'], title: '系统状态', subtitle: '服务运行状态、告警与运维信息', parent: TOP },
+    users: { label: '用户管理', group: '管理', icon: 'settings', permission: 'users.manage', allowedRoles: ['admin'], title: '用户管理', subtitle: '账号、角色与权限管理', parent: TOP },
+    audit: { label: '操作日志', group: '管理', icon: 'fileText', permission: 'audit.read', allowedRoles: ['admin'], title: '操作日志', subtitle: '登录与关键操作记录', parent: TOP },
+    repo: { label: '仓库详情', hidden: true, allowedRoles: ['student', 'teacher'], icon: 'repo', title: '仓库详情', subtitle: '查看仓库的检查结果、贡献者与最近提交', parent: { label: '代码与作业', href: '#/repos' } },
+    account: { label: '学生详情', hidden: true, allowedRoles: ['teacher'], icon: 'user', title: '学生详情', subtitle: '查看学生信息、学习记录与测评结果', parent: { label: '学生账号', href: '#/accounts' } },
   };
-  const GROUP_ORDER = ['总览', '学习数据', '教学闭环', '平台'];
+  const GROUP_ORDER = ['首页', '学习', '管理'];
   const REFRESH_PAUSE = ['exam', 'assessments', 'repo', 'account', 'users', 'audit'];
+
+  function routeAllowed(route, user = A.state.user) {
+    if (!route) return false;
+    if (route.allowedRoles && (!user || !route.allowedRoles.includes(user.role))) return false;
+    if (route.permission && !A.can(route.permission)) return false;
+    return true;
+  }
 
   let activeCleanup = null;
   let renderSeq = 0;
@@ -61,7 +66,7 @@
     if (!screen || !app) return;
     app.hidden = true;
     screen.hidden = false;
-    document.title = '登录 · AI_EDU 学习工程平台';
+    document.title = '登录 · AI_EDU 学习平台';
     const cfg = A.state.authConfig || {};
     const localEnabled = cfg.local_login_enabled !== false;
     const oauthEnabled = !!cfg.gitea_oauth_enabled;
@@ -77,7 +82,7 @@
     if (hint) {
       hint.textContent = localEnabled
         ? (cfg.password_policy ? `口令策略：${cfg.password_policy}` : '')
-        : '本地口令登录已关闭，请使用 Gitea 统一认证登录。';
+        : '账号密码登录已关闭，请使用统一身份认证登录。';
     }
     authError(message, message ? 'info' : 'error');
     setTimeout(() => {
@@ -161,7 +166,7 @@
         <div class="confirm-box">
           <div class="confirm-icon">${icon('lock')}</div>
           <h3>修改密码</h3>
-          <p>当前账号通过 Gitea 统一认证登录，请在 Gitea 中修改密码。</p>
+          <p>当前账号通过统一身份认证登录，请在统一认证平台修改密码。</p>
           <div class="confirm-actions"><button class="btn btn-primary" type="button" data-modal-close>知道了</button></div>
         </div>`, { className: 'modal-sm' });
       return;
@@ -243,7 +248,7 @@
   function renderNav() {
     const nav = document.getElementById('nav');
     nav.innerHTML = GROUP_ORDER.map((group) => {
-      const items = Object.entries(ROUTES).filter(([, r]) => !r.hidden && r.group === group && (!r.permission || A.can(r.permission)));
+      const items = Object.entries(ROUTES).filter(([, r]) => !r.hidden && r.group === group && routeAllowed(r));
       if (!items.length) return '';
       return `<div class="nav-group">
         <div class="nav-group-label">${esc(group)}</div>
@@ -262,7 +267,7 @@
 
   // ---------- 顶栏标题 / 面包屑 ----------
   function routeParent(id, meta) {
-    if (id === 'account' && !A.can('accounts.read.all')) return { label: '总览', href: '#/overview' };
+    if (id === 'account' && !A.can('accounts.read.all')) return { label: '首页', href: '#/overview' };
     return meta.parent || null;
   }
 
@@ -270,7 +275,7 @@
     const list = [];
     if (id === 'overview') return list;
     if (id === 'repo') {
-      list.push({ label: '代码与 CI', href: '#/repos' });
+      list.push({ label: '代码与作业', href: '#/repos' });
       list.push({ label: rest.length >= 2 ? `${rest[0]}/${rest[1]}` : '仓库详情' });
       return list;
     }
@@ -308,7 +313,7 @@
     if (titleEl) titleEl.textContent = header.title || '';
     if (subEl) subEl.textContent = header.subtitle || '';
     if (crumbEl) crumbEl.innerHTML = crumbsHtml(header.crumb || []);
-    document.title = `${header.title || '平台总览'} · AI_EDU 学习工程平台`;
+    document.title = `${header.title || '首页'} · AI_EDU 学习平台`;
   };
 
   function renderHeader(id, meta, rest) {
@@ -365,9 +370,9 @@
     const user = A.state.user || {};
     view.innerHTML = `<div class="card"><div class="no-access">
       <span class="no-access-ico">${icon('lock')}</span>
-      <h3>无权访问「${esc(meta.label)}」</h3>
-      <p>当前登录角色为 <strong>${esc(A.roleLabel(user.role) || '未知')}</strong>，该页面需要更高的访问权限。如需访问请联系管理员调整角色。</p>
-      <div class="error-actions"><a class="btn btn-primary" href="#/overview">返回总览</a></div>
+      <h3>当前账号无法查看「${esc(meta.label)}」</h3>
+      <p>当前登录身份为 <strong>${esc(A.roleLabel(user.role) || '未知')}</strong>，该页面未对当前身份开放。如需使用请联系管理员调整账号。</p>
+      <div class="error-actions"><a class="btn btn-primary" href="#/overview">返回首页</a></div>
     </div></div>`;
     if (updated) updated.textContent = '无权限';
   }
@@ -375,8 +380,11 @@
   async function renderRoute({ preserveScroll = false } = {}) {
     if (!A.state.user) return;
     const { id: rawId, rest, params } = A.parseRoute();
-    const id = ROUTES[rawId] ? rawId : 'overview';
-    if (rawId !== id) history.replaceState(null, '', '#/overview');
+    let id = ROUTES[rawId] ? rawId : 'overview';
+    if (!ROUTES[rawId] || !routeAllowed(ROUTES[rawId])) {
+      id = 'overview';
+      history.replaceState(null, '', '#/overview');
+    }
     const meta = ROUTES[id];
     if (typeof activeCleanup === 'function') {
       try { activeCleanup(); } catch (e) { /* ignore cleanup errors */ }
@@ -433,7 +441,7 @@
     if (btn) {
       btn.classList.toggle('active', A.state.autoRefresh);
       btn.innerHTML = `${icon('clock')}<span>自动刷新 ${A.state.autoRefresh ? '15s' : '关'}</span>`;
-      btn.title = A.state.autoRefresh ? '每 15 秒自动刷新（考试、测评、下钻详情与管理员页面暂停）' : '开启每 15 秒自动刷新';
+      btn.title = A.state.autoRefresh ? '每 15 秒自动刷新（答题、测评与详情页暂停）' : '开启每 15 秒自动刷新';
     }
     if (A.state.autoRefresh) {
       autoTimer = setInterval(() => {
@@ -452,21 +460,21 @@
     index: 0,
     build() {
       const pages = Object.entries(ROUTES)
-        .filter(([, r]) => !r.hidden && (!r.permission || A.can(r.permission)))
+        .filter(([, r]) => !r.hidden && routeAllowed(r))
         .map(([id, r]) => ({
           label: r.label, hint: r.subtitle, ico: r.icon, kind: '页面',
           run: () => { location.hash = `#/${id}`; },
         }));
       const actions = [
-        { label: '刷新当前页面数据', hint: '重新请求接口', ico: 'refresh', kind: '操作', run: () => { A.state.overview = null; renderRoute({ preserveScroll: true }); A.toast('数据已刷新'); } },
+        { label: '刷新当前页面数据', hint: '重新加载页面内容', ico: 'refresh', kind: '操作', run: () => { A.state.overview = null; renderRoute({ preserveScroll: true }); A.toast('数据已刷新'); } },
         { label: A.state.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题', hint: '界面外观', ico: A.state.theme === 'dark' ? 'sun' : 'moon', kind: '操作', run: toggleTheme },
-        { label: '打开 Gitea 代码托管', hint: '/', ico: 'external', kind: '链接', run: () => window.open('/', '_blank', 'noopener') },
+        { label: '打开代码托管', hint: '代码仓库与提交', ico: 'external', kind: '链接', run: () => window.open('/', '_blank', 'noopener') },
       ];
-      if (A.can('ops.read')) {
+      if (A.state.user && A.state.user.role === 'admin' && A.can('ops.read')) {
         actions.push(
-          { label: '打开 Grafana 监控大盘', hint: '/monitor/', ico: 'external', kind: '链接', run: () => window.open('/monitor/', '_blank', 'noopener') },
-          { label: '打开 Prometheus 告警', hint: `http://${location.hostname}:9090/alerts`, ico: 'external', kind: '链接', run: () => window.open(`http://${location.hostname}:9090/alerts`, '_blank', 'noopener') },
-          { label: '打开 Alertmanager', hint: `http://${location.hostname}:9093`, ico: 'external', kind: '链接', run: () => window.open(`http://${location.hostname}:9093`, '_blank', 'noopener') },
+          { label: '打开监控图表', hint: '运行监控大盘', ico: 'external', kind: '链接', run: () => window.open('/monitor/', '_blank', 'noopener') },
+          { label: '查看告警列表', hint: '系统告警', ico: 'external', kind: '链接', run: () => window.open(`http://${location.hostname}:9090/alerts`, '_blank', 'noopener') },
+          { label: '查看告警通知', hint: '告警通知记录', ico: 'external', kind: '链接', run: () => window.open(`http://${location.hostname}:9093`, '_blank', 'noopener') },
         );
       }
       if (A.state.user && A.state.user.auth_source === 'local') {
@@ -628,7 +636,7 @@
     } else {
       const params = new URLSearchParams(location.search);
       const err = params.get('auth_error');
-      showAuth({ message: err ? 'Gitea 登录未完成，请重试' : '' });
+      showAuth({ message: err ? '统一认证登录未完成，请重试' : '' });
     }
   }
 

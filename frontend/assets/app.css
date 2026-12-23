@@ -1309,6 +1309,10 @@ select:disabled, .form-field input:disabled, .answer-input:disabled { opacity: 0
 .kpi-link:hover .kpi-arrow, .kpi-link:focus-visible .kpi-arrow { opacity: 1; transform: translateX(0); }
 
 .grid-repos { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(280px, 1fr); gap: 16px; align-items: start; }
+.grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
+.quick-entry { display: flex; flex-direction: column; gap: 8px; padding: 20px; text-decoration: none; color: var(--ink); transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease; }
+.quick-entry:hover { text-decoration: none; transform: translateY(-1px); border-color: var(--line-strong); box-shadow: var(--shadow); }
+.quick-entry .card-desc { margin: 0; }
 
 /* ---------- 可点击动态项 ---------- */
 .feed-btn { width: 100%; border: 0; background: transparent; font: inherit; color: inherit; text-align: left; cursor: pointer; border-radius: 10px; padding: 11px 8px; margin: 0 -8px; transition: background 0.12s ease; }
@@ -1423,6 +1427,7 @@ select:disabled, .form-field input:disabled, .answer-input:disabled { opacity: 0
 
 @media (max-width: 1100px) {
   .grid-repos { grid-template-columns: 1fr; }
+  .grid-3 { grid-template-columns: 1fr; }
   .stat-strip.cols-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 900px) {

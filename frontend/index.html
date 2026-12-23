@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>平台总览 · AI_EDU 学习工程平台</title>
-  <meta name="description" content="AI_EDU 代码托管、持续集成、自动测评与学习信号一体化平台">
+  <title>首页 · AI_EDU 学习平台</title>
+  <meta name="description" content="AI_EDU 代码托管、自动检查、作业测评与在线学习一体化平台">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%234f8bff'/%3E%3Cstop offset='1' stop-color='%2322c3b4'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='url(%23g)'/%3E%3Ctext x='32' y='41' font-family='Arial,sans-serif' font-size='26' font-weight='800' fill='white' text-anchor='middle'%3EAE%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="assets/app.css">
   <script>
@@ -28,31 +28,31 @@
           <span class="brand-mark">AE</span>
           <div>
             <strong>AI_EDU</strong>
-            <span>学习工程平台</span>
+            <span>学习平台</span>
           </div>
         </div>
-        <h2>让每一次代码提交，<br>都成为可追溯的学习信号</h2>
-        <p>事件溯源驱动 · 三态自动判分 · 可观测运维 —— 基于角色与最小权限的统一门户。</p>
+        <h2>记录每一次学习，<br>见证每一步成长</h2>
+        <p>代码托管、作业测评、在线考试与学习记录，一个账号全部搞定。</p>
         <ul class="auth-points">
-          <li><span>01</span><div><strong>学生</strong>仅可查看本人信号、测评与仓库，在线考试强制绑定本人学号</div></li>
-          <li><span>02</span><div><strong>教师</strong>查看全班学习数据、写入与重跑测评结论、查看运维摘要</div></li>
-          <li><span>03</span><div><strong>管理员</strong>管理用户与角色、查看安全审计日志，所有写操作经 CSRF 校验</div></li>
+          <li><span>01</span><div><strong>学生</strong>查看本人学习记录、测评结果与代码作业，在线考试自动核对本人学号</div></li>
+          <li><span>02</span><div><strong>教师</strong>查看全班学习情况、发布测评结果，随时掌握班级进度</div></li>
+          <li><span>03</span><div><strong>管理员</strong>管理账号与角色、查看操作记录，保障平台安全运行</div></li>
         </ul>
-        <div class="auth-brand-foot">Gitea 代码托管 · CI 流水线 · 自动测评 · Prometheus 监控</div>
+        <div class="auth-brand-foot">代码托管 · 自动检查 · 作业测评 · 在线考试</div>
       </section>
 
       <section class="auth-card" aria-labelledby="auth-title">
         <div class="auth-card-head">
           <span class="auth-badge">AE</span>
           <div>
-            <h1 id="auth-title">登录学习工程平台</h1>
-            <p id="auth-sub">使用平台账号登录；账号由管理员创建或由 Gitea 统一认证</p>
+            <h1 id="auth-title">登录学习平台</h1>
+            <p id="auth-sub">使用平台账号登录，账号由管理员统一开通</p>
           </div>
         </div>
         <form id="auth-form" class="auth-form" autocomplete="on" novalidate>
           <div class="form-field">
             <label for="auth-username">用户名</label>
-            <input id="auth-username" name="username" type="text" autocomplete="username" placeholder="例如 alice / teacher / admin" required>
+            <input id="auth-username" name="username" type="text" autocomplete="username" placeholder="请输入用户名" required>
           </div>
           <div class="form-field">
             <label for="auth-password">密码</label>
@@ -65,7 +65,7 @@
           <button class="btn btn-primary btn-block auth-submit" id="auth-submit" type="submit">登录</button>
         </form>
         <div class="auth-divider" id="auth-divider" hidden><span>或</span></div>
-        <a class="btn btn-ghost btn-block auth-gitea" id="auth-gitea" href="/api/v1/auth/gitea/login?next=/portal/" hidden>使用 Gitea 账号登录</a>
+        <a class="btn btn-ghost btn-block auth-gitea" id="auth-gitea" href="/api/v1/auth/gitea/login?next=/portal/" hidden>使用统一身份认证登录</a>
         <p class="auth-hint" id="auth-hint"></p>
         <div class="auth-foot">
           <span>会话有效期 <b id="auth-ttl">8</b> 小时 · 连续失败将被临时锁定</span>
@@ -78,11 +78,11 @@
   <div class="app" id="app" hidden>
     <div class="sidebar-scrim" id="sidebar-scrim"></div>
     <aside class="sidebar" id="sidebar">
-      <a class="brand" href="#/overview" aria-label="AI_EDU 学习工程平台首页">
+      <a class="brand" href="#/overview" aria-label="AI_EDU 学习平台首页">
         <span class="brand-mark">AE</span>
         <span class="brand-text">
           <span class="brand-name">AI_EDU</span>
-          <span class="brand-sub">学习工程平台</span>
+          <span class="brand-sub">学习平台</span>
         </span>
       </a>
       <nav class="nav" id="nav" aria-label="主导航"></nav>
@@ -99,12 +99,12 @@
         <div class="foot-card">
           <span class="foot-dot"></span>
           <div>
-            <strong>课程实践平台</strong>
-            <p>事件溯源 · 三态判分 · 可观测运维</p>
+            <strong>在线学习平台</strong>
+            <p>代码作业 · 自动测评 · 在线考试</p>
           </div>
         </div>
         <div class="foot-links">
-          <a href="/" target="_blank" rel="noopener">Gitea 代码托管</a>
+          <a href="/" target="_blank" rel="noopener">代码托管平台</a>
           <span>v1.0</span>
         </div>
       </div>
@@ -121,15 +121,15 @@
           </a>
           <div class="topbar-title">
             <nav class="breadcrumb" id="breadcrumb" aria-label="面包屑导航"></nav>
-            <h1 id="page-title">平台总览</h1>
-            <p id="page-subtitle">平台运行状态、事件信号与学习活动一览</p>
+            <h1 id="page-title">首页</h1>
+            <p id="page-subtitle">学习情况与最新动态一览</p>
           </div>
         </div>
         <div class="topbar-actions">
           <button class="search-trigger" id="palette-btn" type="button" aria-label="搜索页面或操作">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-            <span class="search-trigger-text">搜索页面或操作</span>
-            <kbd>Ctrl K</kbd>
+          <span class="search-trigger-text">搜索页面或操作</span>
+          <kbd>Ctrl K</kbd>
           </button>
           <button class="auto-btn" id="auto-btn" type="button" aria-label="切换自动刷新"></button>
           <button class="icon-btn" id="theme-btn" type="button" aria-label="切换主题"></button>
@@ -138,8 +138,8 @@
       </header>
       <section id="view" class="view" aria-live="polite"></section>
       <footer class="footer">
-        <span>AI_EDU 学习工程平台 · 1.0</span>
-        <span class="footer-meta"><span id="updated-at" class="updated">—</span><span class="footer-sep">·</span>数据来源：同源 API <code>/api/v1/*</code></span>
+        <span>AI_EDU 学习平台 · 1.0</span>
+        <span class="footer-meta"><span id="updated-at" class="updated">—</span><span class="footer-sep">·</span>数据实时更新</span>
       </footer>
     </main>
   </div>

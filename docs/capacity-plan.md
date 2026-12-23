@@ -27,6 +27,12 @@
 
 磁盘：系统 20 GB + 镜像与容器 20 GB + PostgreSQL 20 GB + 备份 10 GB + 日志 10 GB = 80 GB 起。
 
+## 2.1 实测环境与假设的差异（2026-12-23 补充）
+
+- 实测环境为 WSL2（Windows 11 宿主），`nproc=32`、`free -h` 显示内存 15GiB、Swap 4GiB、根分区 1007G（可用 947G）；系统信息见 `reports/security-evidence/20261222T150148Z/00-system.txt`。
+- 该环境资源高于 §2 的 4C8G 目标机型假设，且与 Windows 宿主共享 CPU/内存，因此 **P95 24.82ms、错误率 0.00% 是「资源充足环境」下的上限表现**，不能直接当作 4C8G 机型的下限；4C8G 目标机型需复测后再写入容量结论。
+- 版本：k6 v2.4.0（windows/amd64，与平台同机运行，`--insecure-skip-tls-verify` 跳过自签证书）；Docker Compose 全栈（PostgreSQL 16.3-alpine、Gitea 1.22.3、Nginx 1.27-alpine、Prometheus v2.54.1、Grafana 11.2.0、Loki 3.1.1）。Docker Engine 版本以 `docker version` 现场输出为准（WSL 侧执行）。
+
 ## 3. 容量估算方法
 
 - 单次考试提交：1 次题库查询（5 行）+ 1 次 INSERT + 1 次指标自增，无锁竞争；SQLite 单写锁是迁移 PostgreSQL 的动因之一。
@@ -46,8 +52,8 @@ k6 run -e BASE_URL=https://<host> -e EXAM_ID=midterm-2026 loadtest/exam.js
 
 | 日期 | 主机规格 | 部署方式 | 场景 | VU / 持续 | 提交接口 P95 (ms) | 错误率 | 吞吐 (req/s) | 结论 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-12-18 | WSL2 4C8G（待补 `nproc/free` 实测值） | Compose 全栈（Nginx TLS → AI_EDU → PostgreSQL） | 200 VU 读题+提交（k6 v2.4.0，`BASE_URL=https://localhost`，自签证书跳过校验） | 200 / 5m（ramp 30s→50、1m→200、3m@200、30s 回落） | 46.99（仅统计到 AI_EDU 的请求；含 503 时为 17.66 avg / 46.99 p95） | **45.18%**（10623/23510，全部为 Nginx 503） | 77.74（完成迭代 23510 次） | **首轮未达标，已定位并整改，待复测** |
-| 2026-12-18 | WSL2 4C8G（同上，宿主机 CPU 峰值 58.9%、内存峰值 10.8%、load1 峰值 2.53） | Compose 全栈（Nginx reload 新限流配置后） | 200 VU 读题+提交（k6 v2.4.0，`BASE_URL=https://localhost`，`EXAM_ID=midterm-2026`，5 题） | 200 / 5m（ramp 30s→50、1m→200、3m@200、30s 回落） | **24.82**（avg 17.67，med 16.36，p90 22.17，max 164.85） | **0.00%**（0/23505；AI_EDU 侧 submit 全部 201，0 个 5xx） | 77.76（完成迭代 23504 次，checks 47009/47009 通过） | **达标（全部阈值通过，k6 exit 0）** |
+| 2026-12-18 | WSL2 实测主机：Intel i9-14900HX，`nproc=32`（透传宿主逻辑核）、内存 15GiB + Swap 4GiB，Ubuntu 24.04.5，内核 `6.18.58.1-microsoft-standard-WSL2` | Compose 全栈（Nginx TLS → AI_EDU → PostgreSQL） | 200 VU 读题+提交（k6 v2.4.0，`BASE_URL=https://localhost`，自签证书跳过校验） | 200 / 5m（ramp 30s→50、1m→200、3m@200、30s 回落） | 46.99（仅统计到 AI_EDU 的请求；含 503 时为 17.66 avg / 46.99 p95） | **45.18%**（10623/23510，全部为 Nginx 503） | 77.74（完成迭代 23510 次） | **首轮未达标，已定位并整改，待复测** |
+| 2026-12-18 | 同上（`free -h`: total 15Gi / used 2.2Gi / available 13Gi；宿主机 CPU 峰值 58.9%、内存峰值 10.8%、load1 峰值 2.53） | Compose 全栈（Nginx reload 新限流配置后） | 200 VU 读题+提交（k6 v2.4.0，`BASE_URL=https://localhost`，`EXAM_ID=midterm-2026`，5 题） | 200 / 5m（ramp 30s→50、1m→200、3m@200、30s 回落） | **24.82**（avg 17.67，med 16.36，p90 22.17，max 164.85） | **0.00%**（0/23505；AI_EDU 侧 submit 全部 201，0 个 5xx） | 77.76（完成迭代 23504 次，checks 47009/47009 通过） | **达标（全部阈值通过，k6 exit 0）** |
 
 结果文件：`reports/generated/k6-summary-20261218.json`（首轮）、`reports/generated/k6-summary-20261218-rerun.json`（复测）；
 汇总报告见 `reports/generated/loadtest-report-20261218.md`。

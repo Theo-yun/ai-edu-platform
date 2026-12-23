@@ -112,7 +112,7 @@
       let data = text;
       try { data = text ? JSON.parse(text) : null; } catch (e) { /* 非 JSON 响应保留文本 */ }
       if (!res.ok) {
-        const msg = data && typeof data === 'object' && data.error ? data.error : `请求失败（HTTP ${res.status}）`;
+        const msg = data && typeof data === 'object' && data.error ? data.error : `请求失败，请稍后重试（错误码 ${res.status}）`;
         const err = new Error(msg);
         err.status = res.status;
         if (res.status === 401 && !skipAuthHandler && typeof A.onUnauthorized === 'function') {
@@ -122,7 +122,7 @@
       }
       return data;
     } catch (err) {
-      if (err && err.name === 'AbortError') throw new Error('请求超时，请检查服务状态');
+      if (err && err.name === 'AbortError') throw new Error('网络超时，请稍后重试');
       throw err;
     } finally {
       clearTimeout(timer);
@@ -178,7 +178,7 @@
     return `#/${path}${query ? `?${query}` : ''}`;
   };
 
-  /** 下钻导航：默认写入历史记录（可用浏览器后退返回上一级）。 */
+  /** 页面跳转：写入历史记录，可用浏览器后退返回上一页。 */
   A.go = (id, { rest = [], params = {}, replace = false } = {}) => {
     const hash = A.buildHash(id, rest, params);
     if (replace) {
@@ -329,27 +329,32 @@
   A.icon = (name) => A.icons[name] || '';
 
   // ---------- 徽标与摘要 ----------
-  A.typeLabel = (type) => (type === 'code_commit' ? '代码提交' : type === 'build_test' ? '构建测试' : type);
+  A.typeLabel = (type) => (type === 'code_commit' ? '代码提交' : type === 'build_test' ? '自动检查' : type || '—');
 
   A.typeBadge = (type) => {
     const cls = type === 'code_commit' ? 'badge-blue' : type === 'build_test' ? 'badge-teal' : 'badge-muted';
-    return `<span class="badge ${cls}"><span class="badge-dot"></span>${A.esc(type)}</span>`;
+    return `<span class="badge ${cls}"><span class="badge-dot"></span>${A.esc(A.typeLabel(type))}</span>`;
   };
+
+  A.verdictLabel = (verdict) => ({ PASS: '通过', FAIL: '未通过', UNDETERMINED: '待确认' }[verdict] || verdict || '—');
 
   A.verdictBadge = (verdict) => {
     const cls = verdict === 'PASS' ? 'badge-pass' : verdict === 'FAIL' ? 'badge-fail' : verdict === 'UNDETERMINED' ? 'badge-undetermined' : 'badge-muted';
-    return `<span class="badge ${cls}">${A.esc(verdict || '—')}</span>`;
+    return `<span class="badge ${cls}">${A.esc(A.verdictLabel(verdict))}</span>`;
   };
+
+  A.conclusionLabel = (conclusion) => ({ success: '通过', failure: '未通过', failed: '未通过', cancelled: '已取消', timeout: '超时' }[conclusion] || (conclusion ? '未完成' : '未完成'));
 
   A.conclusionBadge = (conclusion) => {
     const ok = conclusion === 'success';
     const cls = ok ? 'badge-pass' : conclusion ? 'badge-fail' : 'badge-muted';
-    return `<span class="badge ${cls}">${A.esc(conclusion || 'unknown')}</span>`;
+    return `<span class="badge ${cls}">${A.esc(A.conclusionLabel(conclusion))}</span>`;
   };
 
   A.eventBadge = (eventType) => {
     const cls = eventType === 'commit.pushed' ? 'badge-blue' : eventType === 'ci.completed' ? 'badge-teal' : 'badge-violet';
-    return `<span class="badge ${cls}">${A.esc(eventType)}</span>`;
+    const label = eventType === 'commit.pushed' ? '代码提交' : eventType === 'ci.completed' ? '自动检查完成' : eventType;
+    return `<span class="badge ${cls}">${A.esc(label)}</span>`;
   };
 
   A.signalSummary = (signal) => {
@@ -359,9 +364,9 @@
       return `${sha}${p.message ? ' · ' + p.message : ''}`;
     }
     if (signal.signal_type === 'build_test') {
-      const bits = [p.conclusion || 'unknown', `run #${p.run_id ?? '-'}`];
+      const bits = [A.conclusionLabel(p.conclusion), `第 ${p.run_id ?? '-'} 次`];
       if (p.tests_total) bits.push(`测试 ${p.tests_total}${p.tests_failed ? `（失败 ${p.tests_failed}）` : ''}`);
-      if (p.coverage !== undefined && p.coverage !== null) bits.push(`覆盖率 ${p.coverage}`);
+      if (p.coverage !== undefined && p.coverage !== null) bits.push(`覆盖率 ${p.coverage}%`);
       return bits.join(' · ');
     }
     return A.compactJson(p);
@@ -404,9 +409,8 @@
       const host = document.getElementById('drawer-root');
       if (!host) return;
       lastFocused = document.activeElement;
-      const rawBlock = raw !== undefined
-        ? `<div class="drawer-section-head"><span>原始 JSON</span><button class="btn btn-soft btn-sm" id="drawer-copy" type="button">${A.icon('copy')}复制</button></div><pre class="json-view">${A.highlightJson(raw)}</pre>`
-        : '';
+      // 顾客界面不展示原始技术数据（调用方仍可传入 raw 以便调试）
+      const rawBlock = '';
       host.innerHTML = `
         <div class="drawer-backdrop" data-drawer-close></div>
         <aside class="drawer-panel" role="dialog" aria-modal="true" aria-label="${A.esc(title)}">
@@ -429,7 +433,7 @@
         copyBtn.addEventListener('click', async () => {
           const text = typeof raw === 'string' ? raw : A.pretty(raw);
           const ok = await A.copy(text);
-          A.toast(ok ? 'JSON 已复制到剪贴板' : '复制失败，请手动选择文本', ok ? 'ok' : 'error');
+          A.toast(ok ? '已复制到剪贴板' : '复制失败，请手动选择文本', ok ? 'ok' : 'error');
         });
       }
       requestAnimationFrame(() => host.classList.add('open'));
