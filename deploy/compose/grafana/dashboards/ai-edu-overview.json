@@ -151,6 +151,59 @@
         { "refId": "A", "expr": "{service=~\"ai-edu|optics-vlab|gitea|nginx\"}" }
       ],
       "options": { "showTime": true, "wrapLogMessage": true, "sortOrder": "Descending" }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "自动测评活动队列（等待/运行/死信）",
+      "description": "来自 assessment_jobs 的持久队列当前数量；pending 等待、running 执行中、failed 载荷异常死信。done 为累计完成量，不放入活动队列以免掩盖积压。",
+      "gridPos": { "x": 0, "y": 29, "w": 12, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{status}}", "expr": "ai_edu_assessment_jobs{status=~\"pending|running|failed\"}" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "最早待处理任务等待",
+      "description": "超过 60 秒预警、超过 300 秒严重，提示 worker 停机、判分服务不可用或任务堆积。",
+      "gridPos": { "x": 12, "y": 29, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "expr": "ai_edu_assessment_job_oldest_age_seconds" }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "orange", "value": 60 },
+              { "color": "red", "value": 300 }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": { "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "colorMode": "value", "graphMode": "area" }
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "自动测评队列事件（5m）",
+      "description": "入队、重试、恢复、完成、耗尽与异常载荷等事件，用于排查瞬时故障和 worker 租约恢复。",
+      "gridPos": { "x": 18, "y": 29, "w": 6, "h": 8 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "refId": "A", "legendFormat": "{{event}}", "expr": "sum(increase(ai_edu_assessment_job_events_total[5m])) by (event)" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0 }, "overrides": [] },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } }
     }
   ]
 }
