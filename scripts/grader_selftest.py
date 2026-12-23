@@ -4,12 +4,13 @@
   - 已知正确样例 → PASS
   - 已知错误样例 → FAIL
   - 超时样例 → UNDETERMINED
-  - 偶发失败样例（flaky）→ UNDETERMINED（仅 local 后端；docker 每次运行在独立容器内，无法在两次运行间共享状态）
+  - 偶发失败样例（flaky）→ UNDETERMINED（local 用跨进程状态；docker/engine 用受控故障注入）
   - 故障注入（环境故障）→ UNDETERMINED
 
 用法：
   python scripts/grader_selftest.py                      # local 子进程后端
   python scripts/grader_selftest.py --backend docker     # 生产 Docker 沙箱后端（需 docker 可用且镜像存在）
+  python scripts/grader_selftest.py --backend engine     # 判分服务使用的 Docker Engine API 后端
   python scripts/grader_selftest.py --backend docker --image ai-edu/grader-python:3.12 --json-out reports/generated/grader-selftest-docker.json
 
 输出表格并给出“判定一致率”；任一不符合预期即返回非零退出码。
@@ -50,6 +51,7 @@ def run_case(
     image: str = "ai-edu/grader-python:3.12",
     env_fault: bool = False,
     flaky: bool = False,
+    inject_flaky: bool = False,
 ):
     case_dir = work / name
     case_dir.mkdir(parents=True, exist_ok=True)
@@ -72,6 +74,8 @@ def run_case(
     python_exec = "python3" if backend in ("docker", "engine") else sys.executable
     if env_fault:
         os.environ[FAULT_ENV] = "infra_error"
+    if inject_flaky:
+        os.environ[FAULT_ENV] = "flaky_once"
     try:
         verdict = grade_assignment(
             str(case_dir),
@@ -82,7 +86,7 @@ def run_case(
             repeats=2,
         )
     finally:
-        if env_fault:
+        if env_fault or inject_flaky:
             os.environ.pop(FAULT_ENV, None)
     ok = verdict.verdict == expected
     return {"case": name, "expected": expected, "actual": verdict.verdict, "reasons": verdict.reasons, "ok": ok}
@@ -109,12 +113,19 @@ def main(argv: list[str] | None = None) -> int:
         results = []
         for name, code, expected, kwargs in CASES:
             results.append(run_case(work, name, code, expected, backend=args.backend, image=args.image, **kwargs))
-        if sandbox:
-            skipped.append("flaky（docker/engine 每次运行使用独立容器，无法跨运行共享 counter.txt）")
-        else:
-            results.append(
-                run_case(work, "flaky", "", UNDETERMINED, backend=args.backend, image=args.image, timeout_s=10, flaky=True)
+        results.append(
+            run_case(
+                work,
+                "flaky",
+                "print('ok')",
+                UNDETERMINED,
+                backend=args.backend,
+                image=args.image,
+                timeout_s=10,
+                flaky=not sandbox,
+                inject_flaky=sandbox,
             )
+        )
         results.append(
             run_case(work, "env_fault", "print('ok')", UNDETERMINED, backend=args.backend, image=args.image, timeout_s=10, env_fault=True)
         )

@@ -72,3 +72,25 @@ def test_signals_derived_and_unmapped_email_skipped(db):
     assert skip_emails == {"stranger@qq.com", "ghost@qq.com"}
     digest = signal_digest(db)
     assert digest["code_commit"] == 2 and digest["build_test"] == 1
+
+
+def test_ci_signal_skips_conflicting_actor_and_author(db):
+    events = [
+        Event(
+            EVENT_CI_COMPLETED,
+            "gitea",
+            "2026-04-01T08:05:00Z",
+            {
+                "repo": "class-2301/project-a",
+                "run_id": 9,
+                "conclusion": "success",
+                "actor_email": "alice@stu.edu.cn",
+                "commit_author_email": "bob@stu.edu.cn",
+            },
+            source_ref="r:run:9",
+        ),
+    ]
+    # 两名已映射学生同时出现在操作者和作者字段时应拒绝归属，不能猜测。
+    ingest_events(db, events[:1])
+    assert materialize(db) == (0, 1)
+    assert db.query_one("SELECT reason FROM identity_skips")["reason"] == "identity_conflict"

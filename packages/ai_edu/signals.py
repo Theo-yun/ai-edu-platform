@@ -85,20 +85,30 @@ def derive(
         elif ev["event_type"] == EVENT_CI_COMPLETED:
             repo = payload.get("repo", "")
             run_id = str(payload.get("run_id", ""))
-            email_candidates = [
-                _norm_email(payload.get("actor_email")),
-                _norm_email(payload.get("commit_author_email")),
-            ]
-            matched_email = next((e for e in email_candidates if e and e in identities), "")
-            account = identities.get(matched_email, {}).get("account")
+            actor_email = _norm_email(payload.get("actor_email"))
+            author_email = _norm_email(payload.get("commit_author_email"))
+            actor_account = identities.get(actor_email, {}).get("account") if actor_email else None
+            author_account = identities.get(author_email, {}).get("account") if author_email else None
+
+            # 提交作者是归属依据；缺少作者时才使用操作者。两者映射到不同学生时拒绝归属。
+            if author_email:
+                account = author_account
+                conflict = bool(actor_account and author_account and actor_account != author_account)
+            else:
+                account = actor_account
+                conflict = False
+            email_candidates = [author_email, actor_email]
+            if conflict:
+                account = None
             if not account:
-                skip_id = sha256_hex(f"skip|{event_id}|{run_id}|{email_candidates}")[:24]
+                reason = "identity_conflict" if conflict else "unmapped_email"
+                skip_id = sha256_hex(f"skip|{event_id}|{run_id}|{reason}|{email_candidates}")[:24]
                 skips.append(
                     {
                         "skip_id": skip_id,
                         "event_id": event_id,
-                        "email": next((e for e in email_candidates if e), "(empty)"),
-                        "reason": "unmapped_email",
+                        "email": "|".join(e for e in email_candidates if e) or "(empty)",
+                        "reason": reason,
                         "created_at": ev["ingested_at"],
                     }
                 )

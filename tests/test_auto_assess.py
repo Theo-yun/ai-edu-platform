@@ -164,6 +164,63 @@ def test_unmapped_email_does_not_guess_account(db, monkeypatch):
     assert record["account"] is None and record["verdict"] == "PASS"
 
 
+def test_commit_author_takes_priority_over_ci_actor(db, monkeypatch):
+    monkeypatch.setenv("GRADER_SERVICE_URL", "http://grader.internal:8081")
+    settings = get_settings()
+    c = completion()
+    c["actor_email"] = "ci-bot@stu.edu.cn"
+    c["commit_author_email"] = "bob@stu.edu.cn"
+
+    def fake_client(url, token, payload, timeout):
+        return {
+            "verdict": "PASS",
+            "env_ok": True,
+            "env_reason": "",
+            "runs": [{"status": "passed", "exit_code": 0}, {"status": "passed", "exit_code": 0}],
+        }
+
+    record = run_assessment(db, settings, c, client=fake_client)
+    assert record["account"] == "bob"
+
+
+def test_conflicting_actor_and_author_are_not_attributed(db, monkeypatch):
+    monkeypatch.setenv("GRADER_SERVICE_URL", "http://grader.internal:8081")
+    settings = get_settings()
+    c = completion()
+    c["actor_email"] = "alice@stu.edu.cn"
+    c["commit_author_email"] = "bob@stu.edu.cn"
+
+    def fake_client(url, token, payload, timeout):
+        return {
+            "verdict": "PASS",
+            "env_ok": True,
+            "env_reason": "",
+            "runs": [{"status": "passed", "exit_code": 0}, {"status": "passed", "exit_code": 0}],
+        }
+
+    record = run_assessment(db, settings, c, client=fake_client)
+    assert record["account"] is None
+
+
+def test_unmapped_commit_author_does_not_fall_back_to_actor(db, monkeypatch):
+    monkeypatch.setenv("GRADER_SERVICE_URL", "http://grader.internal:8081")
+    settings = get_settings()
+    c = completion()
+    c["actor_email"] = "alice@stu.edu.cn"
+    c["commit_author_email"] = "stranger@stu.edu.cn"
+
+    def fake_client(url, token, payload, timeout):
+        return {
+            "verdict": "PASS",
+            "env_ok": True,
+            "env_reason": "",
+            "runs": [{"status": "passed", "exit_code": 0}, {"status": "passed", "exit_code": 0}],
+        }
+
+    record = run_assessment(db, settings, c, client=fake_client)
+    assert record["account"] is None
+
+
 def test_call_grader_unreachable_raises_unavailable():
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))

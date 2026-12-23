@@ -27,6 +27,12 @@ def test_two_passes_is_passed():
     assert v.verdict == PASSED and not v.manual_review
 
 
+def test_single_run_is_never_auto_graded():
+    assert judge([ok()]).verdict == UNDETERMINED
+    assert judge([fail()]).verdict == UNDETERMINED
+    assert judge([ok()]).reasons == ["insufficient_runs"]
+
+
 def test_consistent_failure_is_failed():
     v = judge([fail(), fail()])
     assert v.verdict == FAILED and v.reasons == ["deterministic_assertion_failure"]
@@ -52,9 +58,19 @@ def test_flaky_pass_then_fail_is_undetermined():
     assert v.verdict == UNDETERMINED and "flaky_result_mismatch" in v.reasons
 
 
+def test_flaky_middle_run_cannot_be_hidden_by_matching_endpoints():
+    v = judge([ok(), fail(), ok()])
+    assert v.verdict == UNDETERMINED and "flaky_result_mismatch" in v.reasons
+
+
 def test_flaky_different_failure_signatures_is_undetermined():
     v = judge([fail("FAIL: test_a"), fail("FAIL: test_b")])
     assert v.verdict == UNDETERMINED and "flaky_failure_mismatch" in v.reasons
+
+
+def test_failure_without_signature_is_undetermined():
+    v = judge([fail(""), fail("")])
+    assert v.verdict == UNDETERMINED and v.reasons == ["missing_failure_signature"]
 
 
 def test_failure_text_containing_infra_pattern_reclassified():
@@ -62,3 +78,17 @@ def test_failure_text_containing_infra_pattern_reclassified():
     assert classify_outcome(o) == RUN_INFRA_ERROR
     v = judge([o, o])
     assert v.verdict == UNDETERMINED
+
+
+def test_unknown_status_never_becomes_student_failure():
+    unknown = RunOutcome("mystery", 0, 100, output_tail="FAIL: untrusted client")
+    v = judge([unknown, unknown])
+    assert v.verdict == UNDETERMINED and v.reasons == ["environment_fault"]
+
+
+def test_conflicting_status_and_exit_code_is_not_trusted():
+    fake_pass = RunOutcome(RUN_PASSED, 1, 100)
+    fake_fail = RunOutcome(RUN_FAILED, 0, 100)
+    for outcome in (fake_pass, fake_fail):
+        assert classify_outcome(outcome) == RUN_INFRA_ERROR
+        assert judge([outcome, outcome]).verdict == UNDETERMINED

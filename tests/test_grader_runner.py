@@ -56,6 +56,15 @@ def test_grade_flaky_is_undetermined(tmp_path):
     assert v.verdict == UNDETERMINED and "flaky_result_mismatch" in v.reasons
 
 
+def test_controlled_flaky_injection_is_undetermined(tmp_path, monkeypatch):
+    script = _write(tmp_path, "good.py", "print('ok')\n")
+    monkeypatch.setenv(FAULT_ENV, "flaky_once")
+    v = grade_assignment(str(tmp_path), [sys.executable, script], backend="local", timeout_s=10)
+    assert v.verdict == UNDETERMINED and "flaky_result_mismatch" in v.reasons
+    assert v.detail["runs"][0]["status"] == "passed"
+    assert v.detail["runs"][1]["status"] == "failed"
+
+
 def test_grade_env_fault_is_undetermined(tmp_path, monkeypatch):
     script = _write(tmp_path, "good.py", "print('ok')\n")
     monkeypatch.setenv(FAULT_ENV, "infra_error")

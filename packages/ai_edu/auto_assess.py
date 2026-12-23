@@ -78,14 +78,24 @@ def build_assessment_id(completion: dict[str, Any]) -> str:
 
 
 def resolve_account(db: Database, completion: dict[str, Any]) -> str | None:
-    """按实名映射（宁缺毋滥）解析账号；未映射返回 None，不猜测。"""
-    for email in (completion.get("actor_email"), completion.get("commit_author_email")):
-        if not email:
+    """按实名映射解析学生账号；提交作者优先，冲突或未映射均不猜测。"""
+    author_email = str(completion.get("commit_author_email") or "").strip().lower()
+    actor_email = str(completion.get("actor_email") or "").strip().lower()
+    mapped: dict[str, str] = {}
+    seen_emails: set[str] = set()
+    for email in (author_email, actor_email):
+        if not email or email in seen_emails:
             continue
-        row = db.query_one("SELECT account FROM identities WHERE email = ?", [email])
+        seen_emails.add(email)
+        row = db.query_one("SELECT account FROM identities WHERE LOWER(email) = ?", [email])
         if row and row.get("account"):
-            return str(row["account"])
-    return None
+            mapped[email] = str(row["account"])
+
+    # 提交作者缺失时才允许使用操作者；作者存在却无法映射时不得退给操作者。
+    if author_email and author_email not in mapped:
+        return None
+    accounts = set(mapped.values())
+    return next(iter(accounts)) if len(accounts) == 1 else None
 
 
 def call_grader(url: str, token: str, payload: dict[str, Any], timeout: float) -> dict[str, Any]:

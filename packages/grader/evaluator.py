@@ -18,7 +18,7 @@ from packages.ai_edu.grading import (
     judge,
 )
 from packages.ai_edu.metrics import ASSESSMENT_VERDICTS
-from packages.grader.runner import make_runner
+from packages.grader.runner import FAULT_ENV, make_runner
 
 
 @dataclass
@@ -45,8 +45,19 @@ def evaluate_assignment(
     if not ok:
         return Evaluation(verdict=judge([], env_ok=False, env_reason=reason), runs=[], env_ok=False, env_reason=reason)
     runs: list[RunOutcome] = []
-    for _ in range(max(2, repeats)):
+    inject_flaky = os.environ.get(FAULT_ENV, "") == "flaky_once"
+    for index in range(max(2, repeats)):
         result = runner.run(workspace, command, timeout_s=timeout_s)
+        if inject_flaky and index == 1:
+            # 可控故障注入：首次运行结果保持真实，第二次强制失败，验证整条判定链
+            # 会把偶发不一致判为 UNDETERMINED，而不是记为学生失败。
+            result.outcome = RunOutcome(
+                RUN_FAILED,
+                exit_code=1,
+                duration_ms=result.outcome.duration_ms,
+                failure_signature="FAIL: injected flaky result",
+                output_tail="FAIL: injected flaky result",
+            )
         runs.append(result.outcome)
     return Evaluation(verdict=judge(runs), runs=runs)
 
@@ -66,7 +77,7 @@ def grade_assignment(
 
 
 def _deterministic_verdict(outcomes: list[RunOutcome], *, env_ok: bool, env_reason: str) -> Verdict:
-    """根据给定的运行结果序列给出结论（无重复运行时补跑一次以判断 flaky）。"""
+    """根据给定的运行结果序列给出结论；少于两次运行由 judge 统一判为未判定。"""
     return judge(outcomes, env_ok=env_ok, env_reason=env_reason)
 
 

@@ -1,8 +1,8 @@
 """判分结论模型。铁律 3：判不了 ≠ 判错。
 
-- PASSED：两次运行一致通过
-- FAILED：两次运行一致地失败在同一个可复现的断言上
-- UNDETERMINED：环境故障 / 超时 / 两次结果不一致（flaky）——一律转人工，不计为学生失败
+- PASSED：至少两次运行，且全部一致通过
+- FAILED：至少两次运行，且全部一致失败在同一个可复现的断言上
+- UNDETERMINED：环境故障 / 超时 / 运行不足 / 多次结果不一致（flaky）——一律转人工
 """
 
 from __future__ import annotations
@@ -59,10 +59,14 @@ class Verdict:
 
 def classify_outcome(outcome: RunOutcome) -> str:
     """把原始运行结果归一为四类状态；识别基础设施类错误的文字特征。"""
-    if outcome.status in (RUN_PASSED, RUN_FAILED, RUN_TIMEOUT, RUN_INFRA_ERROR):
-        status = outcome.status
-    else:
-        status = RUN_FAILED if outcome.exit_code == 0 else RUN_INFRA_ERROR
+    if outcome.status not in (RUN_PASSED, RUN_FAILED, RUN_TIMEOUT, RUN_INFRA_ERROR):
+        # 状态未知时不能凭退出码猜测学生成功或失败，统一按环境/协议异常转人工。
+        return RUN_INFRA_ERROR
+    status = outcome.status
+    if status == RUN_PASSED and outcome.exit_code not in (None, 0):
+        return RUN_INFRA_ERROR
+    if status == RUN_FAILED and outcome.exit_code == 0:
+        return RUN_INFRA_ERROR
     if status == RUN_FAILED:
         text = (outcome.output_tail or "").lower()
         if any(p in text for p in INFRA_ERROR_PATTERNS):
@@ -78,7 +82,7 @@ def _signature(outcome: RunOutcome) -> str:
 
 
 def judge(runs: list[RunOutcome], *, env_ok: bool = True, env_reason: str = "") -> Verdict:
-    """根据若干次重复运行给出结论。调用方应至少传入 2 次运行结果。"""
+    """根据至少两次重复运行给出结论；单次结果永远不足以自动判分。"""
     if not runs:
         reason = "environment_fault" if (not env_ok or env_reason) else "no_run"
         return Verdict(UNDETERMINED, [reason], True, {"env": env_reason or "unknown"})
@@ -92,12 +96,14 @@ def judge(runs: list[RunOutcome], *, env_ok: bool = True, env_reason: str = "") 
         "env": env_reason or "ok",
     }
 
-    if statuses[0] != statuses[-1]:
+    if not env_ok or RUN_INFRA_ERROR in statuses:
+        return Verdict(UNDETERMINED, ["environment_fault"], True, detail)
+    if len(runs) < 2:
+        return Verdict(UNDETERMINED, ["insufficient_runs"], True, detail)
+    if len(set(statuses)) != 1:
         return Verdict(UNDETERMINED, ["flaky_result_mismatch"], True, detail)
 
     status = statuses[0]
-    if status == RUN_INFRA_ERROR or not env_ok:
-        return Verdict(UNDETERMINED, ["environment_fault"], True, detail)
     if status == RUN_TIMEOUT:
         # 超时可能是题目死循环，也可能是机器抖动；不自动判错，转人工
         return Verdict(UNDETERMINED, ["timeout"], True, detail)
@@ -108,4 +114,6 @@ def judge(runs: list[RunOutcome], *, env_ok: bool = True, env_reason: str = "") 
     sigs = {_signature(r) for r in runs}
     if len(sigs) != 1:
         return Verdict(UNDETERMINED, ["flaky_failure_mismatch"], True, detail)
+    if "" in sigs:
+        return Verdict(UNDETERMINED, ["missing_failure_signature"], True, detail)
     return Verdict(FAILED, ["deterministic_assertion_failure"], False, detail)
