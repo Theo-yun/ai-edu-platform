@@ -88,3 +88,14 @@
 - 排队样本来自「每批最多 3 个仓库同时推送」的轻负载（n=19，含 1 次历史失败运行）；若全班 50 人同一时刻集中提交，runner capacity=2 时排队会明显长于本次实测，生产环境需按 `docs/capacity-plan.md` 评估扩容 runner。
 - 生成仓库（模板 clone）本身不产生 Actions 运行，Gitea 也不复制模板仓库的 Webhook/Secret；每个试点仓库的 3 次运行均由后续 push 触发，Webhook 与 Secret 在第 3 轮前单独配置（`scripts/seed_pilot.py --webhook-secret`）。
 - 可重跑：`python scripts/seed_pilot.py --gitea-password ... --db ... --steps collect --out reports/generated/pilot-<日期>.json`（已存在的账号/仓库/提交会跳过，幂等）。
+
+## 6. 截图证据（`reports/pilot/screenshots/`）
+
+| 文件 | 内容 |
+| --- | --- |
+| `01-gitea-explore-repos.png` | Gitea 仓库列表：5 个试点项目仓库（`stu230106`..`stu230110` 的 `project-a`..`project-e`，描述含学生姓名）+ `alice/project-a` + 2 个模板仓库，共 8 个仓库 |
+| `02-gitea-admin-users-56.png` | Gitea 管理后台「用户帐户管理（总计 56）」：`gitadmin` + 5 个演示学生 + 50 个试点账号 `stu230106`..`stu230155`（顶部黄色提示为经 `https://localhost` 访问而 ROOT_URL 为 `https://git.class2301.edu.cn/` 的已知提示，非故障） |
+| `03-gitea-project-c-actions.png` | `stu230108/project-c` 的 Actions 运行记录：3 次 push 运行（#1/#2/#3）全部成功，单次约 1m45s–1m47s |
+
+> 截图为 2026-12-23 11:46–11:48 使用无头 Chrome（`--ignore-certificate-errors`、1600px 宽）经 `https://localhost` 访问 Gitea 截取；`stu230108/project-c` 在同批 3 个并发推送时排队 60s/55s/60s，即 `03` 截图中最近的 3 次运行。
+
