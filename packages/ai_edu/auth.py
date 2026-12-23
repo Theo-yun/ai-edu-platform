@@ -46,6 +46,7 @@ AUDIT_ACTION_LABELS: dict[str, str] = {
     "assessment.auto": "自动测评完成",
     "exam.start": "开始考试",
     "exam.submit": "提交答卷",
+    "exam.manage": "发布或编辑考试",
     "audit.read": "查看审计日志",
     "user.list": "查看用户列表",
 }

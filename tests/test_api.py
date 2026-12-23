@@ -616,6 +616,7 @@ def test_student_scope_teacher_access_and_permission_denials(live):
         "/api/v1/repos/class-2301/project-b",
         "/api/v1/assessments/bob-fail",
         "/api/v1/ops",
+        "/api/v1/exam-management",
         "/api/v1/users",
         "/api/v1/audit",
     ]:
@@ -677,6 +678,8 @@ def test_student_scope_teacher_access_and_permission_denials(live):
     assert code == 200 and len(json.loads(text)["items"]) == 2
     code, _ = _request(base + "/api/v1/ops", headers=teacher)
     assert code == 200
+    code, text = _request(base + "/api/v1/exam-management", headers=teacher)
+    assert code == 200 and json.loads(text)["items"][0]["exam_id"] == "midterm-2026"
     for path in ["/api/v1/users", "/api/v1/audit"]:
         code, _ = _request(base + path, headers=teacher)
         assert code == 403

@@ -5,7 +5,16 @@ from __future__ import annotations
 import pytest
 
 from packages.ai_edu.authz import Forbidden
-from packages.ai_edu.exams import current_attempt, get_attempt, save_draft, start_attempt, submit_attempt
+from packages.ai_edu.exams import (
+    current_attempt,
+    exam_results,
+    get_attempt,
+    management_exams,
+    save_draft,
+    save_exam_management,
+    start_attempt,
+    submit_attempt,
+)
 from packages.ai_edu.service import BadRequest
 
 ALICE = {"username": "alice", "role": "student", "student_no": "2328921001"}
@@ -103,3 +112,97 @@ def test_exam_window_and_publish_checks(db):
     db.execute("UPDATE exams SET start_at = ?, end_at = ? WHERE exam_id = 'exam-1'", ["2020-01-01T00:00:00Z", "2020-02-01T00:00:00Z"])
     with pytest.raises(BadRequest, match="已结束"):
         start_attempt(db, "exam-1", ALICE)
+
+
+def test_choice_multiple_and_code_question_types(db):
+    _seed_exam(db)
+    db.execute(
+        "INSERT INTO exam_questions (question_id, exam_id, prompt, answer_key, points, question_type, options) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ["q3", "exam-1", "选择正确选项", "B", 10, "single_choice", '[{"key":"A","text":"错"},{"key":"B","text":"对"}]'],
+    )
+    db.execute(
+        "INSERT INTO exam_questions (question_id, exam_id, prompt, answer_key, points, question_type, options) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ["q4", "exam-1", "多选", "A,C", 10, "multiple_choice", '[{"key":"A","text":"甲"},{"key":"B","text":"乙"},{"key":"C","text":"丙"}]'],
+    )
+    db.execute(
+        "INSERT INTO exam_questions (question_id, exam_id, prompt, answer_key, points, question_type, options) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        ["q5", "exam-1", "写代码", "return x + 1", 10, "code", "[]"],
+    )
+    attempt = start_attempt(db, "exam-1", ALICE)
+    saved = save_draft(
+        db,
+        attempt["attempt_id"],
+        ALICE,
+        {"answers": {"q3": "b", "q4": "C,A", "q5": "return x + 1   \n"}},
+    )
+    assert saved["answers"]["q3"] == "B" and saved["answers"]["q4"] == "A,C"
+    result = submit_attempt(db, attempt["attempt_id"], ALICE, {"answers": {}})
+    by_id = {item["question_id"]: item for item in result["results"]}
+    assert by_id["q3"]["correct"] and by_id["q4"]["correct"] and by_id["q5"]["correct"]
+
+
+def test_teacher_management_and_result_analytics(db):
+    payload = {
+        "exam": {
+            "exam_id": "new-exam",
+            "title": "新考试",
+            "description": "teacher created",
+            "start_at": "2020-01-01T00:00:00Z",
+            "end_at": "2099-01-01T00:00:00Z",
+            "duration_minutes": 20,
+            "attempts_allowed": 2,
+            "result_policy": "after_deadline",
+            "shuffle_questions": True,
+            "published": True,
+        },
+        "questions": [
+            {
+                "question_id": "new-q1",
+                "prompt": "pick",
+                "question_type": "single_choice",
+                "options": [{"key": "A", "text": "one"}, {"key": "B", "text": "two"}],
+                "answer_key": "B",
+                "points": 100,
+            }
+        ],
+    }
+    saved = save_exam_management(db, payload)
+    assert saved["question_count"] == 1 and saved["editable"] is True
+    assert management_exams(db)[0]["questions"][0]["answer_key"] == "B"
+
+    attempt = start_attempt(db, "new-exam", ALICE)
+    submit_attempt(db, attempt["attempt_id"], ALICE, {"answers": {"new-q1": "B"}})
+    analytics = exam_results(db, "new-exam")
+    assert analytics["summary"]["submitted"] == 1
+    assert analytics["summary"]["highest_score"] == 100 and analytics["summary"]["pass_rate"] == 100.0
+    assert analytics["per_question"][0]["correct_rate"] == 100.0
+    assert analytics["records"][0]["student_no"] == "2328921001"
+
+    with pytest.raises(BadRequest, match="已有作答记录"):
+        save_exam_management(db, payload)
+
+
+def test_management_rejects_invalid_choice_answer(db):
+    payload = {
+        "exam": {
+            "exam_id": "bad-exam",
+            "title": "bad",
+            "start_at": "2020-01-01T00:00:00Z",
+            "end_at": "2099-01-01T00:00:00Z",
+        },
+        "questions": [
+            {
+                "question_id": "bad-q1",
+                "prompt": "pick",
+                "question_type": "single_choice",
+                "options": [{"key": "A", "text": "one"}, {"key": "B", "text": "two"}],
+                "answer_key": "C",
+                "points": 10,
+            }
+        ],
+    }
+    with pytest.raises(BadRequest, match="不在选项中"):
+        save_exam_management(db, payload)

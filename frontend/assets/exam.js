@@ -7,6 +7,18 @@
   const icon = A.icon;
   const charts = A.charts;
 
+  function miniStat(label, value, tone = 'blue', hint = '') {
+    return `<div class="mini-stat tone-${tone}"><span class="mini-stat-label">${esc(label)}</span><strong class="mini-stat-value">${esc(value)}</strong>${hint ? `<span class="mini-stat-hint">${esc(hint)}</span>` : ''}</div>`;
+  }
+
+  function emptyState(iconName, title, desc, actionHtml = '') {
+    return `<div class="empty-state"><span class="empty-icon">${icon(iconName)}</span><strong>${esc(title)}</strong><p>${esc(desc)}</p>${actionHtml}</div>`;
+  }
+
+  function cardHeader({ title, desc = '', iconName = '', right = '' }) {
+    return `<div class="card-head"><div class="card-head-main">${iconName ? `<span class="card-icon">${icon(iconName)}</span>` : ''}<div><h3 class="card-title">${esc(title)}</h3>${desc ? `<p class="card-desc">${esc(desc)}</p>` : ''}</div></div>${right ? `<div class="card-head-right">${right}</div>` : ''}</div>`;
+  }
+
   function policyLabel(policy) {
     return ({ immediate: '提交后立即公布', after_deadline: '考试截止后公布', never: '由教师统一发布' }[policy] || '按考试规则公布');
   }
@@ -45,6 +57,36 @@
         location.hash = A.buildHash('exam', [], { exam: select.value });
       });
     }
+  }
+
+  const QUESTION_TYPE_LABELS = {
+    text: '填空题',
+    single_choice: '单选题',
+    multiple_choice: '多选题',
+    code: '代码题',
+  };
+
+  function questionControl(q, value, examId) {
+    const qid = String(q.question_id || '');
+    const type = q.question_type || 'text';
+    const id = `answer-${qid}`;
+    const titleId = `q-title-${qid}`;
+    if (type === 'single_choice' || type === 'multiple_choice') {
+      const multiple = type === 'multiple_choice';
+      const selected = new Set(String(value || '').toUpperCase().split(/[,，\s]+/).filter(Boolean));
+      return `<div class="choice-list">${(q.options || []).map((option) => {
+        const key = String(option.key || '').toUpperCase();
+        const checked = selected.has(key) ? 'checked' : '';
+        return `<label class="choice-option">
+          <input class="answer-choice" type="${multiple ? 'checkbox' : 'radio'}" name="q-${esc(examId)}-${esc(qid)}" data-qid="${esc(qid)}" value="${esc(key)}" ${checked}>
+          <strong>${esc(key)}</strong><span>${esc(option.text || '')}</span>
+        </label>`;
+      }).join('')}</div>`;
+    }
+    if (type === 'code') {
+      return `<textarea id="${esc(id)}" class="answer-input code-answer" data-qid="${esc(qid)}" aria-labelledby="${esc(titleId)}" rows="6" spellcheck="false" placeholder="在此输入代码；Ctrl/⌘ + Enter 进入下一题">${esc(value || '')}</textarea>`;
+    }
+    return `<input id="${esc(id)}" type="text" class="answer-input" data-qid="${esc(qid)}" aria-labelledby="${esc(titleId)}" placeholder="输入答案后按 Enter 进入下一题" value="${esc(value || '')}" autocomplete="off" spellcheck="false">`;
   }
 
   A.views.exam = {
@@ -249,10 +291,10 @@
                   <div class="question-card" data-qid="${esc(q.question_id)}">
                     <div class="question-head">
                       <span class="q-no">${idx + 1}</span>
-                      <span class="question-title" id="q-title-${esc(q.question_id)}">${esc(q.prompt)}</span>
+                      <span class="question-title" id="q-title-${esc(q.question_id)}">${esc(q.prompt)} <span class="tag tag-muted">${esc(QUESTION_TYPE_LABELS[q.question_type || 'text'] || '题目')}</span></span>
                       <span class="points-tag">${esc(q.points)} 分</span>
                     </div>
-                    <input id="answer-${esc(q.question_id)}" type="text" class="answer-input" data-qid="${esc(q.question_id)}" aria-labelledby="q-title-${esc(q.question_id)}" placeholder="输入答案后按 Enter 进入下一题" value="${esc(state.answers[q.question_id] || '')}" autocomplete="off" spellcheck="false">
+                    ${questionControl(q, state.answers[q.question_id], selectedId)}
                     <div class="q-review"></div>
                   </div>`).join('')}
               </form>
@@ -284,6 +326,7 @@
         const timerEl = root.querySelector('#exam-timer');
         const saveState = root.querySelector('#exam-save-state');
         const inputs = Array.from(root.querySelectorAll('.answer-input'));
+        const choiceInputs = Array.from(root.querySelectorAll('.answer-choice'));
         const dots = Array.from(root.querySelectorAll('.answer-dot'));
 
         const answeredCount = () => questions.filter((q) => String(state.answers[q.question_id] || '').trim() !== '').length;
@@ -378,7 +421,7 @@
         timer = setInterval(tick, 1000);
         tick();
 
-        inputs.forEach((input, index) => {
+        inputs.forEach((input) => {
           input.addEventListener('input', () => {
             state.answers[input.dataset.qid] = input.value;
             revision += 1;
@@ -387,10 +430,41 @@
             scheduleSave();
           });
           input.addEventListener('keydown', (event) => {
+            if (input.tagName === 'TEXTAREA') {
+              if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                event.preventDefault();
+                const cards = Array.from(root.querySelectorAll('.question-card'));
+                const idx = cards.findIndex((card) => card.contains(input));
+                if (idx >= 0 && idx < cards.length - 1) {
+                  const nextControl = cards[idx + 1].querySelector('.answer-input, .answer-choice');
+                  if (nextControl) nextControl.focus();
+                }
+              }
+              return;
+            }
             if (event.key !== 'Enter') return;
             event.preventDefault();
-            if (index < inputs.length - 1) inputs[index + 1].focus();
+            const cards = Array.from(root.querySelectorAll('.question-card'));
+            const idx = cards.findIndex((card) => card.contains(input));
+            const nextControl = idx >= 0 && idx < cards.length - 1 ? cards[idx + 1].querySelector('.answer-input, .answer-choice') : null;
+            if (nextControl) nextControl.focus();
             else submit(false);
+          });
+        });
+        choiceInputs.forEach((input) => {
+          input.addEventListener('change', () => {
+            const qid = input.dataset.qid;
+            const question = questions.find((item) => item.question_id === qid);
+            if (!question) return;
+            if (question.question_type === 'multiple_choice') {
+              state.answers[qid] = choiceInputs.filter((el) => el.dataset.qid === qid && el.checked).map((el) => el.value).sort().join(',');
+            } else {
+              state.answers[qid] = input.checked ? input.value : '';
+            }
+            revision += 1;
+            updateProgress();
+            setSaveState('有未保存的更改…');
+            scheduleSave();
           });
         });
         form.addEventListener('submit', (event) => {
@@ -413,10 +487,10 @@
         dots.forEach((btn) => {
           btn.addEventListener('click', () => {
             const card = root.querySelector(`.question-card[data-qid="${btn.dataset.target}"]`);
-            const input = card && card.querySelector('.answer-input');
-            if (input) {
-              input.scrollIntoView({ behavior: 'smooth', block: 'center' });
-              setTimeout(() => input.focus({ preventScroll: true }), 180);
+            const control = card && card.querySelector('.answer-input, .answer-choice');
+            if (control) {
+              card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              setTimeout(() => control.focus({ preventScroll: true }), 180);
             }
           });
         });
@@ -430,6 +504,259 @@
         paintIntro();
       }
       return cleanup;
+    },
+  };
+
+  function toLocalInput(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function parseOptionLines(text) {
+    const options = [];
+    String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean).forEach((line) => {
+      const match = line.match(/^([A-Za-z])\s*[|:：.、\-]?\s*(.+)$/);
+      if (match && /^[A-Za-z]$/.test(match[1])) options.push({ key: match[1].toUpperCase(), text: match[2].trim() });
+      else options.push({ key: String.fromCharCode(65 + options.length), text: line });
+    });
+    return options;
+  }
+
+  function optionLines(options) {
+    return (options || []).map((item) => `${item.key} ${item.text}`).join('\n');
+  }
+
+  function exportResultsCsv(data) {
+    const header = ['学号', '姓名', '用户名', '作答次数', '状态', '成绩', '满分', '开始时间', '提交时间', '提交方式'];
+    const rows = (data.records || []).map((row) => [
+      row.student_no,
+      row.display_name || '',
+      row.username,
+      row.attempt_no,
+      row.status === 'submitted' ? '已提交' : row.status === 'in_progress' ? '作答中' : row.status,
+      row.score ?? '',
+      row.max_score,
+      row.started_at,
+      row.submitted_at || '',
+      row.submit_reason || '',
+    ]);
+    const content = '\uFEFF' + [header, ...rows].map((r) => r.map(A.csvCell).join(',')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `exam-results-${data.exam.exam_id}-${A.fmtDay(new Date().toISOString()).replace(/-/g, '')}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  A.views.examManage = {
+    async render(root, ctx) {
+      let data = await A.api('/api/v1/exam-management');
+      if (ctx.stale()) return;
+      let items = data.items || [];
+      let questionSeq = 0;
+
+      const statusText = (exam) => ({ active: '进行中', upcoming: '未开始', ended: '已结束' }[exam.availability] || '未知');
+
+      const paint = () => {
+        const published = items.filter((exam) => exam.published).length;
+        const active = items.filter((exam) => exam.availability === 'active').length;
+        const attempts = items.reduce((sum, exam) => sum + (exam.attempt_count || 0), 0);
+        root.innerHTML = `
+          <section class="stat-strip">
+            ${miniStat('考试总数', A.fmtNum(items.length), 'blue', '包含草稿与已发布')}
+            ${miniStat('已发布', A.fmtNum(published), 'green', '学生可见')}
+            ${miniStat('当前进行中', A.fmtNum(active), 'amber', '处于考试窗口内')}
+            ${miniStat('累计作答', A.fmtNum(attempts), 'violet', '所有 attempt')}
+          </section>
+          <section class="card">
+            ${cardHeader({ title: '考试管理', desc: '发布考试、编排题目、查看作答统计与导出成绩', iconName: 'exam', right: `<button class="btn btn-primary btn-sm" id="exam-new" type="button">${icon('plus')}新建考试</button>` })}
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>考试</th><th>状态</th><th>考试窗口</th><th>题目 / 满分</th><th>作答</th><th class="col-actions">操作</th></tr></thead>
+                <tbody>${items.length ? items.map((exam) => `<tr>
+                  <td><strong>${esc(exam.title)}</strong><div class="cell-sub mono">${esc(exam.exam_id)} · ${exam.published ? '已发布' : '草稿'}</div></td>
+                  <td><span class="badge ${exam.availability === 'active' ? 'badge-pass' : exam.availability === 'upcoming' ? 'badge-undetermined' : 'badge-muted'}">${esc(statusText(exam))}</span></td>
+                  <td class="small">${esc(A.fmtFull(exam.start_at))}<div class="cell-sub">至 ${esc(A.fmtFull(exam.end_at))}</div></td>
+                  <td>${exam.question_count} 题<div class="cell-sub">${exam.max_score} 分 · ${exam.duration_minutes} 分钟</div></td>
+                  <td>${exam.attempt_count || 0} 次<div class="cell-sub">${exam.editable ? '可编辑' : '已有作答，锁定'}</div></td>
+                  <td class="col-actions"><div class="row-actions">
+                    <button class="btn btn-soft btn-sm" data-exam-edit="${esc(exam.exam_id)}" type="button" ${exam.editable ? '' : 'disabled title="已有作答记录，不能修改"'}>${icon('edit')}编辑</button>
+                    <button class="btn btn-ghost btn-sm" data-exam-results="${esc(exam.exam_id)}" type="button">${icon('activity')}成绩</button>
+                  </div></td>
+                </tr>`).join('') : `<tr><td colspan="6">${emptyState('exam', '暂无考试', '点击右上角新建考试并编排题目。')}</td></tr>`}</tbody>
+              </table>
+            </div>
+          </section>`;
+        root.querySelector('#exam-new').addEventListener('click', () => openEditor(null));
+        root.querySelectorAll('[data-exam-edit]').forEach((btn) => btn.addEventListener('click', () => openEditor(items.find((e) => e.exam_id === btn.dataset.examEdit))));
+        root.querySelectorAll('[data-exam-results]').forEach((btn) => btn.addEventListener('click', () => openResults(btn.dataset.examResults)));
+      };
+
+      const openEditor = (existing) => {
+        const exam = existing || {
+          exam_id: `exam-${Date.now().toString(36)}`,
+          title: '',
+          description: '',
+          start_at: new Date(Date.now() - 3600_000).toISOString(),
+          end_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+          duration_minutes: 30,
+          attempts_allowed: 1,
+          result_policy: 'immediate',
+          shuffle_questions: false,
+          published: true,
+        };
+        let drafts = existing && existing.questions.length
+          ? existing.questions.map((q) => ({ ...q, optionsText: optionLines(q.options) }))
+          : [{ question_id: '', prompt: '', question_type: 'text', optionsText: '', answer_key: '', points: 10 }];
+        A.modal.open(`
+          <form id="exam-editor-form" class="modal-form" autocomplete="off" novalidate>
+            <div class="modal-form-head"><span class="card-icon">${icon('exam')}</span><div><h3>${existing ? '编辑考试' : '新建考试'}</h3><p class="muted small">已有学生作答后将锁定考试与题目。时间按本机时区输入，保存时转为 UTC。</p></div></div>
+            <div class="form-grid-2">
+              <div class="form-field"><label for="ex-title">考试名称</label><input id="ex-title" required value="${esc(exam.title)}" placeholder="例如：网络工程期末考试"></div>
+              <div class="form-field"><label for="ex-id">考试编号</label><input id="ex-id" required readonly value="${esc(exam.exam_id)}"></div>
+              <div class="form-field"><label for="ex-start">开始时间</label><input id="ex-start" type="datetime-local" required value="${toLocalInput(exam.start_at)}"></div>
+              <div class="form-field"><label for="ex-end">结束时间</label><input id="ex-end" type="datetime-local" required value="${toLocalInput(exam.end_at)}"></div>
+              <div class="form-field"><label for="ex-duration">作答时长（分钟）</label><input id="ex-duration" type="number" min="1" max="480" value="${esc(exam.duration_minutes)}"></div>
+              <div class="form-field"><label for="ex-attempts">允许作答次数</label><input id="ex-attempts" type="number" min="1" max="20" value="${esc(exam.attempts_allowed)}"></div>
+              <div class="form-field"><label for="ex-policy">成绩公布策略</label><select id="ex-policy" class="select-input"><option value="immediate" ${exam.result_policy === 'immediate' ? 'selected' : ''}>提交后立即公布</option><option value="after_deadline" ${exam.result_policy === 'after_deadline' ? 'selected' : ''}>考试截止后公布</option><option value="never" ${exam.result_policy === 'never' ? 'selected' : ''}>由教师统一发布</option></select></div>
+              <div class="form-field"><label for="ex-desc">考试说明</label><input id="ex-desc" value="${esc(exam.description || '')}" placeholder="可选说明"></div>
+            </div>
+            <div class="toolbar"><label class="field-inline"><input id="ex-published" type="checkbox" ${exam.published ? 'checked' : ''}>发布给学生</label><label class="field-inline"><input id="ex-shuffle" type="checkbox" ${exam.shuffle_questions ? 'checked' : ''}>题目乱序</label></div>
+            <h4 class="sub-title">题目列表</h4>
+            <div id="eq-drafts" class="exam-drafts"></div>
+            <button class="btn btn-ghost btn-sm" id="eq-add" type="button">${icon('plus')}添加题目</button>
+            <div id="exam-editor-error" class="auth-error" hidden></div>
+            <div class="confirm-actions"><button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" id="exam-editor-save" type="submit">保存考试</button></div>
+          </form>`, { className: 'modal-wide' });
+        const host = document.getElementById('exam-editor-form');
+        const list = host.querySelector('#eq-drafts');
+        const paintDrafts = () => {
+          list.innerHTML = drafts.map((q, index) => {
+            const type = q.question_type || 'text';
+            const choice = type === 'single_choice' || type === 'multiple_choice';
+            return `<div class="exam-draft-item" data-qi="${index}">
+              <div class="exam-draft-head"><strong>第 ${index + 1} 题</strong><button class="btn btn-ghost btn-sm btn-quiet-danger" data-remove-q="${index}" type="button">${icon('close')}删除</button></div>
+              <div class="form-field"><label>题干</label><textarea class="answer-input" data-field="prompt" rows="2" placeholder="输入题目内容">${esc(q.prompt || '')}</textarea></div>
+              <div class="form-grid-2">
+                <div class="form-field"><label>题型</label><select class="select-input" data-field="question_type">${Object.entries(QUESTION_TYPE_LABELS).map(([value, label]) => `<option value="${value}" ${type === value ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+                <div class="form-field"><label>分值</label><input type="number" min="1" max="1000" data-field="points" value="${esc(q.points || 10)}"></div>
+              </div>
+              ${choice ? `<div class="form-field"><label>选项（每行一个，如 “A 选项内容”）</label><textarea class="answer-input" data-field="optionsText" rows="3" placeholder="A 第一项&#10;B 第二项">${esc(q.optionsText || '')}</textarea></div>` : ''}
+              <div class="form-field"><label>${type === 'multiple_choice' ? '正确答案（多选如 A,C）' : type === 'single_choice' ? '正确答案（选项字母）' : type === 'code' ? '参考代码' : '标准答案'}</label><textarea class="answer-input" data-field="answer_key" rows="${type === 'code' ? 4 : 1}" placeholder="${type === 'single_choice' ? 'A' : type === 'multiple_choice' ? 'A,C' : ''}">${esc(q.answer_key || '')}</textarea></div>
+            </div>`;
+          }).join('');
+          list.querySelectorAll('.exam-draft-item').forEach((box) => {
+            const idx = Number(box.dataset.qi);
+            box.querySelectorAll('[data-field]').forEach((field) => {
+              const eventName = field.tagName === 'SELECT' ? 'change' : 'input';
+              field.addEventListener(eventName, () => {
+                drafts[idx][field.dataset.field] = field.value;
+                if (field.dataset.field === 'question_type') {
+                  drafts[idx].question_type = field.value;
+                  if (!['single_choice', 'multiple_choice'].includes(field.value)) drafts[idx].optionsText = '';
+                  paintDrafts();
+                }
+              });
+            });
+          });
+          list.querySelectorAll('[data-remove-q]').forEach((btn) => btn.addEventListener('click', () => {
+            if (drafts.length <= 1) { A.toast('至少保留一道题', 'info'); return; }
+            drafts.splice(Number(btn.dataset.removeQ), 1);
+            paintDrafts();
+          }));
+        };
+        paintDrafts();
+        host.querySelector('#eq-add').addEventListener('click', () => {
+          drafts.push({ question_id: '', prompt: '', question_type: 'text', optionsText: '', answer_key: '', points: 10 });
+          paintDrafts();
+          list.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+        host.addEventListener('submit', async (event) => {
+          event.preventDefault();
+          const errBox = host.querySelector('#exam-editor-error');
+          const save = host.querySelector('#exam-editor-save');
+          const localIso = (id) => {
+            const value = host.querySelector(id).value;
+            if (!value) throw new Error('请填写考试开始与结束时间');
+            return new Date(value).toISOString();
+          };
+          try {
+            const payloadExam = {
+              exam_id: exam.exam_id,
+              title: host.querySelector('#ex-title').value.trim(),
+              description: host.querySelector('#ex-desc').value.trim(),
+              start_at: localIso('#ex-start'),
+              end_at: localIso('#ex-end'),
+              duration_minutes: Number(host.querySelector('#ex-duration').value),
+              attempts_allowed: Number(host.querySelector('#ex-attempts').value),
+              result_policy: host.querySelector('#ex-policy').value,
+              published: host.querySelector('#ex-published').checked,
+              shuffle_questions: host.querySelector('#ex-shuffle').checked,
+            };
+            const questions = drafts.map((q, index) => ({
+              question_id: `${exam.exam_id}-q${index + 1}`,
+              prompt: String(q.prompt || '').trim(),
+              points: Number(q.points || 0),
+              question_type: q.question_type || 'text',
+              options: ['single_choice', 'multiple_choice'].includes(q.question_type) ? parseOptionLines(q.optionsText) : [],
+              answer_key: String(q.answer_key || '').trim(),
+            }));
+            save.disabled = true;
+            save.textContent = '正在保存…';
+            await A.api('/api/v1/exam-management', { method: 'POST', body: { exam: payloadExam, questions } });
+            A.modal.close();
+            A.toast('考试已保存');
+            data = await A.api('/api/v1/exam-management');
+            items = data.items || [];
+            paint();
+          } catch (err) {
+            errBox.hidden = false;
+            errBox.textContent = err.message || '保存失败';
+            save.disabled = false;
+            save.textContent = '保存考试';
+          }
+        });
+      };
+
+      const openResults = async (examId) => {
+        try {
+          const result = await A.api(`/api/v1/exams/${encodeURIComponent(examId)}/results`);
+          const summary = result.summary || {};
+          const exam = result.exam || {};
+          A.modal.open(`
+            <div class="modal-form">
+              <div class="modal-form-head"><span class="card-icon">${icon('activity')}</span><div><h3>${esc(exam.title || examId)} · 成绩统计</h3><p class="muted small">实时统计自正式作答记录，不包含旧压测随机学号。</p></div></div>
+              <div class="stat-strip">
+                ${miniStat('提交人数', A.fmtNum(summary.submitted), 'blue', `进行中 ${summary.in_progress || 0}`)}
+                ${miniStat('平均分', summary.average_score ?? '—', 'teal', `最高 ${summary.highest_score ?? '—'} / 最低 ${summary.lowest_score ?? '—'}`)}
+                ${miniStat('及格率', summary.pass_rate === null || summary.pass_rate === undefined ? '—' : `${summary.pass_rate}%`, 'green', '按总分的 60%')}
+                ${miniStat('满分', A.fmtNum(exam.max_score), 'violet', `${exam.question_count} 道题`)}
+              </div>
+              <h4 class="sub-title">逐题正确率</h4>
+              <div class="table-wrap"><table class="mini-table"><thead><tr><th>题目</th><th>题型</th><th>作答</th><th>正确</th><th>正确率</th></tr></thead><tbody>
+                ${(result.per_question || []).map((q, i) => `<tr><td>第 ${i + 1} 题 · ${esc(q.prompt.slice(0, 42))}</td><td>${esc(QUESTION_TYPE_LABELS[q.question_type] || q.question_type)}</td><td>${q.answered}</td><td>${q.correct}</td><td>${q.correct_rate}%</td></tr>`).join('')}
+              </tbody></table></div>
+              <h4 class="sub-title">学生成绩</h4>
+              <div class="table-wrap"><table class="mini-table"><thead><tr><th>学号</th><th>学生</th><th>次数</th><th>状态</th><th>成绩</th><th>提交时间</th></tr></thead><tbody>
+                ${(result.records || []).length ? result.records.map((r) => `<tr><td class="mono">${esc(r.student_no)}</td><td>${esc(r.display_name || r.username)}</td><td>${r.attempt_no}</td><td>${r.status === 'submitted' ? '已提交' : '作答中'}</td><td>${r.score ?? '—'} / ${r.max_score}</td><td>${esc(r.submitted_at ? A.fmtFull(r.submitted_at) : '—')}</td></tr>`).join('') : `<tr><td colspan="6"><div class="empty-state compact"><p>暂无正式作答记录</p></div></td></tr>`}
+              </tbody></table></div>
+              <div class="confirm-actions"><button class="btn btn-ghost" id="exam-export-csv" type="button">${icon('download')}导出成绩 CSV</button><button class="btn btn-primary" type="button" data-modal-close>关闭</button></div>
+            </div>`, { className: 'modal-wide' });
+          const exportBtn = document.getElementById('exam-export-csv');
+          exportBtn.disabled = !(result.records || []).length;
+          exportBtn.addEventListener('click', () => exportResultsCsv(result));
+        } catch (err) {
+          A.toast(err.message || '成绩加载失败', 'error');
+        }
+      };
+
+      paint();
     },
   };
 })();

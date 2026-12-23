@@ -88,7 +88,9 @@ SQLITE_DDL = [
         exam_id TEXT NOT NULL,
         prompt TEXT NOT NULL,
         answer_key TEXT NOT NULL,
-        points INTEGER NOT NULL
+        points INTEGER NOT NULL,
+        question_type TEXT NOT NULL DEFAULT 'text',
+        options TEXT NOT NULL DEFAULT '[]'
     )
     """,
     """
@@ -345,6 +347,23 @@ class Database:
         with self.connect() as conn:
             for stmt in ddl:
                 conn.execute(stmt)
+            if is_postgres:
+                existing = {
+                    row["column_name"]
+                    for row in conn.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = ?",
+                        ["exam_questions"],
+                    ).fetchall()
+                }
+            else:
+                existing = {row["name"] for row in conn.execute("PRAGMA table_info(exam_questions)").fetchall()}
+            for column, definition in (
+                ("question_type", "TEXT NOT NULL DEFAULT 'text'"),
+                ("options", "TEXT NOT NULL DEFAULT '[]'"),
+            ):
+                if column not in existing:
+                    conn.execute(f"ALTER TABLE exam_questions ADD COLUMN {column} {definition}")
             for stmt in COMMON_INDEXES:
                 conn.execute(stmt)
 

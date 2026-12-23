@@ -954,6 +954,13 @@ select:disabled, .form-field input:disabled, .answer-input:disabled { opacity: 0
 .question-title { flex: 1; font-size: 13.5px; font-weight: 600; line-height: 1.6; word-break: break-word; }
 .points-tag { flex: 0 0 auto; font-size: 11px; color: var(--muted); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
 .answer-input { width: 100%; height: 40px; padding: 0 12px; }
+.answer-input.code-answer { height: auto; min-height: 132px; padding: 10px 12px; resize: vertical; font-family: var(--mono); line-height: 1.55; }
+.choice-list { display: flex; flex-direction: column; gap: 8px; }
+.choice-option { display: flex; align-items: flex-start; gap: 9px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--surface-2); cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease; }
+.choice-option:hover, .choice-option:focus-within { border-color: var(--brand); background: var(--brand-soft); }
+.choice-option input { width: 16px; height: 16px; margin: 2px 0 0; flex: 0 0 16px; accent-color: var(--brand); }
+.choice-option strong { min-width: 20px; color: var(--brand-ink); }
+.choice-option span { font-size: 12.8px; line-height: 1.55; word-break: break-word; }
 .q-review { margin-top: 8px; }
 .q-review:empty { display: none; }
 .exam-side { position: sticky; top: 86px; }
@@ -1690,6 +1697,7 @@ select:disabled, .form-field input:disabled, .answer-input:disabled { opacity: 0
 .form-field input[readonly] { background: var(--surface-2); color: var(--ink-2); cursor: default; }
 .form-field select { height: 36px; padding: 0 10px; width: 100%; }
 .modal-panel.modal-md { width: min(620px, 94vw); top: 8vh; max-height: 84vh; overflow-y: auto; }
+.modal-panel.modal-wide { width: min(1080px, 96vw); top: 5vh; max-height: 90vh; overflow-y: auto; }
 .modal-form { padding: 22px 22px 18px; display: flex; flex-direction: column; }
 .modal-form-head { display: flex; align-items: flex-start; gap: 11px; margin-bottom: 16px; }
 .modal-form-head h3 { margin: 0; font-size: 15.5px; }
@@ -1784,6 +1792,10 @@ tr.is-disabled td.col-actions { opacity: 1; }
 .audit-result.is-warn { background: var(--amber-bg); color: var(--amber); }
 .audit-result.is-info { background: var(--brand-soft); color: var(--brand-ink); }
 .audit-detail-cell { display: flex; align-items: center; gap: 6px; max-width: 280px; }
+.exam-drafts { display: flex; flex-direction: column; gap: 12px; margin-bottom: 12px; }
+.exam-draft-item { padding: 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface-2); }
+.exam-draft-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.exam-draft-item .answer-input { height: auto; padding: 9px 11px; resize: vertical; line-height: 1.55; }
 .audit-drawer-meta {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

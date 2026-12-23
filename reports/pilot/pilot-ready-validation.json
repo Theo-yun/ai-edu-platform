@@ -82,5 +82,14 @@
     "second_attempt_http": 400,
     "submission_rows_after_duplicate_submit": 1,
     "javascript_exceptions": 0
+  },
+  "exam_management": {
+    "question_types": ["text", "single_choice", "multiple_choice", "code"],
+    "teacher_browser_creation": "created a temporary exam with single choice, multiple choice and code questions",
+    "student_browser_answer": {"score": 50, "max_score": 50, "correct_questions": 3},
+    "teacher_analytics": "submitted/average/pass-rate/per-question/records visible",
+    "csv_export_button_enabled": true,
+    "javascript_exceptions": 0,
+    "temporary_exam_removed_after_test": "exam-mxzwdtll"
   }
 }

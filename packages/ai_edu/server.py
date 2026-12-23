@@ -76,9 +76,12 @@ from .config import get_settings
 from .db import Database
 from .exams import (
     current_attempt,
+    exam_results,
     get_attempt,
     list_exams,
+    management_exams,
     save_draft,
+    save_exam_management,
     start_attempt,
     submit_attempt,
 )
@@ -148,6 +151,9 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/exam-attempts/(?P<attempt_id>[A-Za-z0-9._\-]+)$"), "/api/v1/exam-attempts/{attempt_id}", "exam_attempt_get"),
     ("PUT", re.compile(r"^/api/v1/exam-attempts/(?P<attempt_id>[A-Za-z0-9._\-]+)/draft$"), "/api/v1/exam-attempts/{attempt_id}/draft", "exam_attempt_draft"),
     ("POST", re.compile(r"^/api/v1/exam-attempts/(?P<attempt_id>[A-Za-z0-9._\-]+)/submit$"), "/api/v1/exam-attempts/{attempt_id}/submit", "exam_attempt_submit"),
+    ("GET", re.compile(r"^/api/v1/exam-management/?$"), "/api/v1/exam-management", "exam_management_list"),
+    ("POST", re.compile(r"^/api/v1/exam-management/?$"), "/api/v1/exam-management", "exam_management_save"),
+    ("GET", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/results$"), "/api/v1/exams/{exam_id}/results", "exam_results"),
     ("GET", re.compile(r"^/api/v1/users$"), "/api/v1/users", "users_list"),
     ("POST", re.compile(r"^/api/v1/users$"), "/api/v1/users", "users_create"),
     ("PATCH", re.compile(r"^/api/v1/users/(?P<username>[A-Za-z0-9._\-]+)$"), "/api/v1/users/{username}", "user_update"),
@@ -201,6 +207,9 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "exam_attempt_get": ("exams.read",),
     "exam_attempt_draft": ("exams.submit",),
     "exam_attempt_submit": ("exams.submit",),
+    "exam_management_list": ("exams.manage",),
+    "exam_management_save": ("exams.manage",),
+    "exam_results": ("exams.manage",),
     "users_list": ("users.manage",),
     "users_create": ("users.manage",),
     "user_update": ("users.manage",),
@@ -848,6 +857,29 @@ class Handler(BaseHTTPRequestHandler):
         )
         self._json(201, result)
         return 201
+
+    def handle_exam_management_list(self, query) -> int:
+        self._json(200, {"items": management_exams(self.db)})
+        return 200
+
+    def handle_exam_management_save(self, query) -> int:
+        payload = self._read_json()
+        record = save_exam_management(self.db, payload)
+        audit(
+            self.db,
+            "exam.manage",
+            actor=self.current_user["username"],
+            role=self.current_user["role"],
+            target=record["exam_id"],
+            ip=self._client_ip(),
+            detail={"title": record["title"], "question_count": record["question_count"]},
+        )
+        self._json(200, record)
+        return 200
+
+    def handle_exam_results(self, exam_id: str, query) -> int:
+        self._json(200, exam_results(self.db, exam_id))
+        return 200
 
     # -- 用户管理（管理员） -------------------------------------------------
     def handle_users_list(self, query) -> int:

@@ -17,6 +17,7 @@
     ops: { label: '系统状态', group: '管理', icon: 'server', permission: 'ops.read', allowedRoles: ['admin'], title: '系统状态', subtitle: '服务运行状态、告警与运维信息', parent: TOP },
     users: { label: '用户管理', group: '管理', icon: 'settings', permission: 'users.manage', allowedRoles: ['admin'], title: '用户管理', subtitle: '账号、角色与权限管理', parent: TOP },
     audit: { label: '操作日志', group: '管理', icon: 'fileText', permission: 'audit.read', allowedRoles: ['admin'], title: '操作日志', subtitle: '登录与关键操作记录', parent: TOP },
+    examManage: { label: '考试管理', group: '管理', icon: 'exam', permission: 'exams.manage', allowedRoles: ['teacher', 'admin'], title: '考试管理', subtitle: '发布考试、编排题目与查看成绩分析', parent: TOP },
     repo: { label: '仓库详情', hidden: true, allowedRoles: ['student', 'teacher'], icon: 'repo', title: '仓库详情', subtitle: '查看仓库的检查结果、贡献者与最近提交', parent: { label: '代码与作业', href: '#/repos' } },
     account: { label: '学生详情', hidden: true, allowedRoles: ['teacher'], icon: 'user', title: '学生详情', subtitle: '查看学生信息、学习记录与测评结果', parent: { label: '学生账号', href: '#/accounts' } },
   };
