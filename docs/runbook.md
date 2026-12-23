@@ -136,7 +136,9 @@ docker compose logs --tail=100 postgres
 docker compose exec postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
 # 确认最新可用备份及其校验
 ls -lt /var/backups/ai-edu/ | head
-cd /var/backups/ai-edu && sha256sum -c ai_edu_<时间戳>.dump.sha256
+cd /var/backups/ai-edu
+sha256sum -c ai_edu_<时间戳>.dump.sha256       # 明文兼容归档
+sha256sum -c ai_edu_<时间戳>.dump.age.sha256   # age 加密归档
 ```
 
 ### 3.2 恢复步骤（先恢复到临时库验证，再切换）
@@ -170,10 +172,12 @@ curl -fsS -c /tmp/ai_edu.cookies -H 'Content-Type: application/json' \
 curl -fsS -b /tmp/ai_edu.cookies 'https://<host>/api/v1/signals?type=code_commit&limit=1'
 ```
 
+若最新文件是 `ai_edu_<时间戳>.dump.age`，不要直接执行 `pg_restore`：设置 `BACKUP_AGE_IDENTITY_FILE` 指向与备份分离保管的离线私钥，优先使用 `deploy/backup/restore.sh --file ... --target-db ai_edu_restore` 自动解密和校验；演练使用 `deploy/backup/drill.sh`。脚本会在退出时清理明文临时文件。
+
 ### 3.3 记录与复盘
 
 - 记录：发现时间、恢复完成时间（RTO）、备份时间戳与当前时间差（RPO）、丢失的数据窗口（仅事件流可回补部分：Gitea 侧可用 API 回补）。
-- 用 `deploy/backup/drill.sh` 每月演练一次，报告写入 `reports/generated/restore-drill-*.json`。
+- 用 `deploy/backup/drill.sh` 每月演练一次，报告写入 `reports/generated/restore-drill-*.json`；真实加密归档的报告应同时出现 `"encrypted": true`，备份指标应为 `backup_encrypted 1`。
 
 ---
 
@@ -225,7 +229,7 @@ curl -fsS https://<host>/healthz
 
 **触发告警**：`ExamSubmitP95High`、`Http5xxRateHigh`。
 
-1. 看 Grafana「AI_EDU 平台总览」：请求速率、P95/P99、5xx、主机 CPU/内存/磁盘。
+1. 看 Grafana「AI_EDU 平台总览」：请求速率、P95/P99、5xx、主机 CPU/内存/磁盘、自动测评活动队列/积压年龄/队列事件。
 2. `docker stats` / `kubectl -n ai-edu top pods` 找热点；`ai_edu_http_requests_total` 按 path 定位慢接口。
 3. 短期：确认 HPA 是否扩容（k3s）；Compose 可临时 `docker compose up -d --scale ai-edu=2`（需去掉固定端口映射）。
 4. 数据库：`SELECT pid, state, wait_event_type, query_start, query FROM pg_stat_activity WHERE state <> 'idle';` 查慢查询/锁等待。

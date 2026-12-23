@@ -11,8 +11,9 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **90 passed** |
-| 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换） |
+| 自动化测试 | `python -m pytest` | **92 passed** |
+| 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
+| 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、正式考试路由 fail-closed） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
 | 前端语法 | `node --check` 4 个 JS 文件 | 通过 |
 
@@ -73,10 +74,16 @@
 12. 前端真实使用加固：考试草稿键按 `examId + username` 隔离并在主动退出时清理；CSV 单元格对 `= + - @ Tab CR` 开头内容加前缀，防公式注入；运营页移除写死的过期实测数字和不可达的 9090/9093 链接，改为实时显示 `assessment_jobs` 队列；通用弹窗/抽屉增加标题关联、Tab 焦点陷阱与关闭后焦点恢复；网络故障不再被误判成未登录；刷新按钮按真实结果提示成功/失败。Node 核心回归和无头 Chrome 实测通过，浏览器控制台无 JS 异常。
 13. 在线考试升级为正式状态机：`exams` 定义考试窗口、时长、次数、结果策略与乱序；`exam_attempts` 绑定用户、学号、开始/截止时间、服务端草稿和提交状态。支持开始幂等恢复、版本化防重、截止自动交卷、15 秒网络宽限、重复提交返回首次成绩、成绩延迟公布。旧随机提交入口仅保留给教师/管理员压测练习，学生不能再绕过 attempt。真实浏览器实测 5 题作答→自动保存→离开恢复→100 分提交→刷新后仍为已提交且无输入框，0 JS 异常；学生二次开始被服务端拒绝。
 14. 教师考试管理与题型扩展：`exam_questions` 自动迁移新增 `question_type/options`，支持文本、单选、多选、代码题；教师/管理员新增考试管理页，可在浏览器创建/编辑考试与题目、设置窗口/次数/乱序/成绩策略；已有作答记录后锁定考试配置保护历史。成绩分析提供提交人数、平均/最高/最低分、及格率、分数分布、逐题正确率和学生记录，并支持安全 CSV 导出。真实浏览器实测教师发布 3 种题型→学生作答 50/50→教师查看统计并启用导出，0 JS 异常。
+15. 运行期事件物化优化：`signals.materialize_events()` 只派生本次入库事件，采用 `INSERT ... ON CONFLICT DO NOTHING`；Webhook 与 API 回补在重复投递时也会尝试补齐，因此“事件已落库但派生写入中断”可自愈。`make replay` 仍使用全量重建作为最终一致性基准，且不会删除增量路径之外的缓存外历史行；自动化测试覆盖幂等、自愈与不清空已有行。
+16. 真实试点备份加密：新增 `BACKUP_ENCRYPTION=age` 可选模式，最终生成 `ai_edu_*.dump.age` / `gitea_*.dump.age`；先在明文归档执行 `pg_restore --list`，再加密、原子发布并只记录最终文件的 basename SHA-256。`restore.sh`、`drill.sh` 自动识别 `.age` 并清理明文临时文件；默认 `none` 保持旧部署兼容。备份脚本回归覆盖加密发布、跨目录校验、恢复、演练 JSON、明文兼容与失败清理。
+17. 前端瘦身：删除 `views.js` 中已不再注册、实际不会执行的旧 `legacyExamView`（285 行、约 14 KB）；正式页面只由 `exam.js` 注册。前端回归先验证通用视图不再暗藏考试路由，再验证 `exam.js` 注册成功，避免正式脚本加载失败时静默回退旧实现。
+18. 可观测性补口：Grafana「AI_EDU 平台总览」新增测评活动队列（pending/running/failed）、最早待处理任务等待秒数与 5 分钟队列事件面板；自动化契约测试校验指标表达式和面板 ID 唯一性。
 
 ## 5. 明确未覆盖或不可外推的边界
 
 - **真实班级长期运营**：当前账号/仓库/提交为仿真试点；没有完整学期的真实运营数据。
+- **本轮运行打磨尚未部署到 WSL 实时栈**：增量物化、备份加密、前端瘦身和 Grafana 队列面板已在 Windows 工作区完成自动化验证，但为避免把“代码通过”混成“线上已生效”，未修改 `/home/edu/ai-edu-platform` 的运行版本。最终交付前需同步并用实际部署/恢复流程复验；现有 37/37 演示栈证据仍对应上一运行版本。
+- **真实 `age` 密钥演练**：备份加密路径已用可控 stub 完整验证脚本编排，但当前 WSL 未安装真实 `age` 二进制；真实试点上线前必须安装 `age`、用真实公钥生成归档，并用离线私钥完成一次 `.dump.age` 恢复演练、核对 `backup_encrypted=1` 与报告 `encrypted=true`。
 - **真实试点工具已准备但未见真实数据**：分库、队列、备份扩展与导出脚本均已验证；真实班级执行后仍需按 `docs/pilot-data-guide.md` 归档授权与最终样本口径。
 - **学期可用率 ≥99.5%**：短期仪表盘数字只能证明监控有效，不能替代完整学期观测。
 - **校内服务器实际落地**：k3s 演练在 WSL2 单节点完成；校内物理/虚拟机长期运行需现场部署。
@@ -95,6 +102,7 @@ python -m pip install -r requirements-dev.txt
 python -m compileall -q packages tests scripts services
 python -m ruff check packages tests scripts services
 python -m pytest
+make backup-scripts-test
 python scripts/grader_selftest.py --backend local --json-out reports/generated/grader-selftest-local.json
 ```
 

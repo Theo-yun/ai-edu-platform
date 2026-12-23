@@ -68,7 +68,7 @@
 
 | 序号 | 控制点 | 要求 | 结论 | 证据 / 整改 |
 | --- | --- | --- | --- | --- |
-| 4.5.1 | 数据备份 | 提供重要数据的本地数据备份与恢复功能 | 符合（实测） | `deploy/backup/backup.sh`（`pg_dump -Fc` + sha256 + `pg_restore --list` 校验）、`restore.sh`、`drill.sh`；已安装 systemd timer `ai-edu-backup.timer`（每日 02:15，Persistent），首次手动执行 `status=0/SUCCESS` 生成 `ai_edu_20261222T150433Z.dump`（1,180,764 B）与 `.sha256`；累计 3 次恢复演练（RTO 7s/7s/9s） |
+| 4.5.1 | 数据备份 | 提供重要数据的本地数据备份与恢复功能 | 符合（实测） | `deploy/backup/backup.sh`（`pg_dump -Fc` + sha256 + `pg_restore --list` 校验 + 可选 `age` 加密）、`restore.sh`、`drill.sh`；已安装 systemd timer `ai-edu-backup.timer`（每日 02:15，Persistent），首次手动执行 `status=0/SUCCESS` 生成 `ai_edu_20261222T150433Z.dump`（1,180,764 B）与 `.sha256`；累计 3 次恢复演练（RTO 7s/7s/9s，历史证据为明文兼容路径）；`age` 路径已通过 `make backup-scripts-test`，真实试点仍需用真实私钥完成一次加密归档演练 |
 | 4.5.2 | 异地备份 | 利用通信网络将重要数据实时或定时传输到其他安全区域 | 符合（实测） | `backup.sh` 通过 `rclone copy` 将备份与 `.sha256` 复制到 OneDrive 同步目录（远端 `ai-edu-onedrive:/mnt/c/Users/闫雲箫/OneDrive/ai-edu-offsite`），由 timer 每日自动执行；已从 OneDrive 异地副本取回校验 sha256 一致并完成恢复演练：`rows_match=true`（events 37/37、signals 18/18、identities 5/5）、`replay_consistent=true`、RTO **9s**、RPO **87s**，报告 `reports/generated/restore-drill-20261222150551.json` |
 | 4.5.3 | 剩余信息保护 | 保证鉴别信息与敏感数据所在存储空间被释放前完全清除 | 部分符合 | 容器临时层销毁；整改：备份介质退役前擦除流程文档化 |
 

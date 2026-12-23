@@ -103,7 +103,7 @@
 | --- | --- | --- |
 | 测评任务重启恢复 | `assessment_jobs` 持久表、租约回收、条件 UPDATE 抢占、最多 3 次指数退避 | SQLite 自动化测试 + 真实 PostgreSQL 临时库重试成功 |
 | 数据库职责隔离 | 空数据卷自动创建 Gitea 独立库/角色；旧 `.env` 保持兼容 | 一次性 PostgreSQL 数据卷实测 `gitea|gitea` 可独立登录 |
-| 双库备份 | `GITEA_DATABASE_URL` 存在时同时导出、校验、异地复制 | Shell 语法检查；生产上线前需按实际库执行一次恢复演练 |
+| 双库与加密备份 | `GITEA_DATABASE_URL` 存在时同时导出、校验、异地复制；`BACKUP_ENCRYPTION=age` 输出 `.dump.age`，恢复/演练自动识别并清理明文临时文件 | `make backup-scripts-test` 覆盖加密、恢复、演练、明文兼容和失败清理；真实试点上线前需安装 `age` 并用真实离线私钥完成一次 `.dump.age` 恢复演练 |
 | 真实数据假名化导出 | `scripts/export_pilot_dataset.py` 输出 6 类 CSV + SHA-256 manifest | 单测验证不含姓名/邮箱/仓库名/提交正文/答案；真实 PostgreSQL 演示库导出成功 |
 | 合规与操作流程 | `docs/pilot-data-guide.md` 覆盖授权、上线闸门、周快照、指标口径和撤销/销毁 | 文档清单 |
 

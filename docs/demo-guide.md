@@ -84,7 +84,7 @@ python3 scripts/grader_selftest.py --backend docker
 
 ### 第 4 幕 监控与告警（约 1.5 分钟）
 
-1. 打开 Grafana 大盘「AI_EDU 平台总览」：<https://localhost/monitor/d/ai-edu-overview>，展示：服务可用率、在库事件数、Webhook 投递结果、考试提交 P95、自动测评结论分布、容器日志（Loki）。
+1. 打开 Grafana 大盘「AI_EDU 平台总览」：<https://localhost/monitor/d/ai-edu-overview>，展示：服务可用率、在库事件数、Webhook 投递结果、考试提交 P95、自动测评结论分布、测评活动队列/积压年龄/队列事件、容器日志（Loki）。
 2. 故障演练（可选，**建议在第 2 幕开始前就在终端 B 执行**，让告警计时与前面的讲解重叠）：
 
    ```bash
@@ -106,7 +106,7 @@ python3 scripts/grader_selftest.py --backend docker
 - 打开 `reports/generated/restore-drill-report-20261218.md`：
   - 2 次备份 + 恢复演练：**RTO 7s / 7s**（目标 ≤30 分钟）、**RPO 7~8s**（目标 ≤24 小时）；
   - 恢复库与源库行数一致（events 35、signals 16、identities 5），派生重放 `replay_consistent=true`；
-  - 备份带 SHA-256 校验、cron 定时、异地复制（rclone）、`BackupStale` 告警。
+  - 备份带 SHA-256 校验、cron 定时、异地复制（rclone）、`BackupStale` 告警；真实试点可再讲 `BACKUP_ENCRYPTION=age` 的 `.dump.age` 公钥加密和独立私钥恢复。
 - 打开 `reports/generated/k3s-rollout-drill-report-20261218.md`：
   - k3s + Helm 2 副本，`maxUnavailable: 0` + readiness + PDB + HPA；
   - 滚动更新 1.0.0→1.0.1 **12.37s**（129 次探活 0 失败）；`rollout undo` 回滚 **15.32s**（156 次探活 0 失败）。
@@ -117,6 +117,7 @@ python3 scripts/grader_selftest.py --backend docker
    ```
 
 - 台词：备份不是"备了就算"，演练脚本会真的恢复到临时库、对行数、跑重放验证再删除临时库，证明备份可用。
+- 口径补丁：归档中的 RTO/RPO 是历史明文兼容路径实测；若现场没有用真实 `age` 私钥跑过演练，只展示脚本回归与配置方法，不要口头宣称“真实加密恢复已实测”。
 
 ### 第 6 幕 性能与容量（约 1 分钟）
 
