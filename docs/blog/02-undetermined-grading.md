@@ -1,95 +1,56 @@
-# 判不了 ≠ 判错：编程作业自动测评中的「未判定」判定模型与故障注入测试
+# 判不了 ≠ 判错：编程作业自动测评的三态模型与故障注入
 
 > 技术博客 02 · AI_EDU 教学智能体平台实践
 
-自动测评最怕的不是「测不出来」，而是「测不出来还判学生错」。容器拉不起来、评测机磁盘满了、
-测试用例偶发失败（flaky）、学生代码刚好卡在超时边缘——这些情况下系统如果直接给 `FAIL`，
-学生申诉、教师复核、数据失真会一起找上门。
+自动测评最危险的情况不是“测不出来”，而是把环境故障、超时或偶发失败记成学生失败。AI_EDU 的原则是：**判不了 ≠ 判错**。所有不确定结果统一为 `UNDETERMINED` 并转人工复核。
 
-我们的原则来自 AI_EDU 铁律 3：**判不了 ≠ 判错**。所有不确定的情况统一判为 `UNDETERMINED` 并转人工复核。
+## 1. 为什么单次结果不够
 
-## 1. 三态模型
-
-```python
-PASSED       = "PASS"          # 两次一致通过
-FAILED       = "FAIL"          # 两次一致地失败在同一个可复现断言上
-UNDETERMINED = "UNDETERMINED"  # 环境故障 / 超时 / 两次不一致 → 人工复核，不计失败
-```
-
-判定函数 `judge(runs, env_ok, env_reason)` 不看单次结果，只接受至少两次重复运行的结果，
-并按下面顺序决策：
+只运行一次时，评测机抖动、容器启动失败和学生真实错误无法可靠区分。最终 `judge()` 强制至少两次有效运行，并比较全部运行状态的集合，而不是只比较第一次和最后一次：
 
 | 条件 | 结论 | reason |
 | --- | --- | --- |
-| 首次与末次状态不同 | `UNDETERMINED` | `flaky_result_mismatch` |
-| `env_ok=False` 或状态为 `infra_error` | `UNDETERMINED` | `environment_fault` |
-| 状态为 `timeout` | `UNDETERMINED` | `timeout` |
-| 两次均为 `passed` | `PASS` | — |
-| 两次均 `failed` 但失败签名不同 | `UNDETERMINED` | `flaky_failure_mismatch` |
-| 两次均 `failed` 且签名相同 | `FAIL` | `deterministic_assertion_failure` |
+| 少于两次运行 | `UNDETERMINED` | `insufficient_runs` |
+| `env_ok=false` 或任一次基础设施故障 | `UNDETERMINED` | `environment_fault` |
+| 全部超时 | `UNDETERMINED` | `timeout` |
+| 全部运行状态一致通过 | `PASS` | — |
+| 全部失败、签名一致且非空 | `FAIL` | `deterministic_assertion_failure` |
+| 任意多次状态不一致 | `UNDETERMINED` | `flaky_result_mismatch` |
+| 失败签名不一致 | `UNDETERMINED` | `flaky_failure_mismatch` |
+| 失败但无签名 | `UNDETERMINED` | `missing_failure_signature` |
 
-**为什么失败要看签名？** 两次都失败不代表结果稳定：第一次挂在 `test_add`，第二次挂在 `test_divide`，
-说明测试本身或环境不稳定，不能算学生稳定错在同一处。我们取输出里的 `FAIL:` / `AssertionError` 首行做签名比对。
+这修正了两个容易漏掉的边界：只有一次结果时绝不允许自动判分；三次结果为“通过→失败→通过”时，也不能因首尾相同而误判通过。
 
-## 2. 环境故障的识别
+## 2. 沙箱边界
 
-执行器把自身问题直接标成 `infra_error`：Docker 连不上、镜像拉取失败、容器启动返回 125/126。
-但有些故障是「以测试失败的形式」冒出来的，比如测试输出里出现 `No space left on device`、
-`Cannot connect to the docker daemon`、`temporarily unavailable`。`classify_outcome()` 会按特征词把这类
-「失败」重新归类为 `infra_error`，从而进入 `UNDETERMINED` 分支。
+生产判分服务同时支持 Docker CLI 与标准库 Docker Engine API，二者隔离参数一致：
 
-```python
-if status == RUN_FAILED:
-    text = (outcome.output_tail or "").lower()
-    if any(p in text for p in INFRA_ERROR_PATTERNS):
-        return RUN_INFRA_ERROR
-```
+- 无网络、非 root（65534）、capability 全部丢弃、`no-new-privileges`；
+- 根文件系统只读，提交目录只读挂载；`/tmp` 为 noexec tmpfs，`/work` 仅用于 C++ 编译；
+- 内存 256MB、1 CPU、64 PID、硬超时；
+- 每次运行使用独立一次性容器，结束后强制删除。
 
-宁可把少数真实失败误判成「未判定」交人工，也不把环境问题算到学生头上。
+判分服务自身有 Docker socket 高权限，因此只放 backend 内网、不暴露端口，并由共享令牌保护调用。判分服务不可达、归档拉取失败、解包异常和内部错误也统一返回 `UNDETERMINED`。
 
-## 3. 沙箱隔离
+## 3. 隔离容器怎样测试 flaky
 
-生产后端 `DockerRunner` 给每个作业套上这些限制：
+本机后端可以让两次子进程共享计数文件，真实制造一过一挂。但 Docker/Engine 每次运行都在独立容器内，不能也不应为了测试破坏隔离去共享状态。
 
-```
-docker run --rm --network none --memory 256m --memory-swap 256m --cpus 1.0 \
-  --pids-limit 64 --read-only --tmpfs /tmp:rw,size=64m,noexec \
-  --cap-drop ALL --security-opt no-new-privileges:true --user 65534:65534 \
-  -v <workspace>:/workspace:ro -w /workspace <image> sh -c "timeout -s KILL 30s <cmd>"
-```
+最终自测脚本采用可控故障注入：`GRADER_FAULT_INJECT=flaky_once` 保留第一次真实沙箱结果，在第二轮注入确定性失败，再沿正式的 `evaluate_assignment → judge` 链路判定。这不是用单元测试桩替代生产路径，而是验证同一套编排和判定函数确实输出 `UNDETERMINED(flaky_result_mismatch)`、`manual_review=true`。
 
-无网络防止作业代码外联；只读工作目录防止篡改测试；非 root + 丢弃全部 capability 防止提权；
-`timeout -s KILL` 兜底死循环。容器退出码 124/137 映射为超时（`UNDETERMINED`），125/126 映射为基础设施错误。
+三种后端最终均为 **5/5**：`known_good`、`known_bad`、`timeout`、`flaky`、`env_fault`。
 
-## 4. 故障注入自测
+## 4. 从 CI 到结果落库
 
-判定逻辑写对不难，难的是证明它真的按预期工作。`scripts/grader_selftest.py` 用 5 类样例做一致性自测：
+真实链路为：学生 push → Gitea Actions 执行规范、单测与覆盖率 → 收尾作业签名上报 `workflow_run` → 平台验签、写事件/信号 → 后台调用判分服务 → 按仓库和提交 SHA 下载归档 → 两次沙箱运行 → 平台用返回的 `runs` 自己再次 `judge()` → 幂等写入 `grade_results`。
 
-| 样例 | 构造方式 | 期望 | 实测 |
-| --- | --- | --- | --- |
-| `known_good` | 直接 `exit 0` | `PASS` | `PASS` |
-| `known_bad` | 打印 `FAIL: test_add` 并退出 1 | `FAIL` | `FAIL` |
-| `timeout` | `sleep 5`，`timeout_s=1` | `UNDETERMINED(timeout)` | 一致 |
-| `flaky` | 用计数文件让两次运行一过一挂 | `UNDETERMINED(flaky_result_mismatch)` | 一致 |
-| `env_fault` | 注入 `GRADER_FAULT_INJECT=infra_error` | `UNDETERMINED(environment_fault)` | 一致 |
+账号仍走实名映射；提交作者与操作者冲突时不归属。真实试点提交已经跑通完整链路，并通过 Docker 沙箱判为 `PASS`。
 
-本机运行结果：`consistency=100.0% (5/5)`。每类样例都在临时目录里用真实子进程跑两次，
-不是对 `judge()` 的单元测试桩；同时 `tests/test_grading.py` 用 8 个用例覆盖了「环境标记为不 ok 时即使两次失败也必须是未判定」等边界。
+## 5. 边界与后续
 
-## 5. 从测评结果到教学系统
+- 超时全部转人工会增加教师工作量，这是为降低误判成本采取的保守策略；
+- 两次重复对低概率 flaky 检出有限，可按课程需求增加重复次数，同时关注耗时；
+- 磁盘真实写满的次生故障未在宿主机上冒险制造，现有演练验证了告警、定位和恢复流程，并明确记录边界；
+- 判定结果的可信度不只取决于算法，还取决于是否如实报告测试条件、失败样例与未覆盖场景。
 
-测评结果通过 `POST /api/v1/assessments` 上报核心：
-
-- 同一 `assessment_id` 幂等，重复上报返回首次结论；
-- 写入 `grade_results` 并自增指标 `ai_edu_assessments_total{verdict}`；
-- Grafana 大盘展示「测评未判定占比」，超过阈值提示教师关注评测机健康度；
-- `UNDETERMINED` 的记录带 `manual_review=true` 和原因，不进入学生失败统计。
-
-## 6. 局限与后续
-
-- 超时全部转人工会带来教师负担，后续可以引入基线耗时（同一作业历史 P95）来区分「确定性死循环」与「机器抖动」，
-  目前选择保守策略，理由是误判成本不对称；
-- flaky 检测目前固定重复两次，对低概率抖动（<50%）检出率有限，可配置 `repeats=3` 并在 CI 中记录历史 flaky 用例；
-- Docker 后端的真实故障注入（停 Docker 服务、占满磁盘）还需要在虚拟机里补测，并记录到演练报告。
-
-把「说不准」明确地表达出来，本身就是自动测评系统可信度的一部分。
+把“不确定”表达出来，比给出一个看似果断的 `PASS/FAIL` 更适合真实教学场景。

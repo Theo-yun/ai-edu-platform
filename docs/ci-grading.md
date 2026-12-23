@@ -4,7 +4,7 @@
 
 ```
 学生 push → Gitea Actions（act_runner，CPU）
-  ├─ lint / test / build_test 作业（ruff、pytest+覆盖率、clang-format、make test）
+  ├─ lint / test / build_test 作业（ruff、pytest+覆盖率、wheel 制品、clang-format、make coverage、C++ 制品）
   └─ report-ci-result 作业（if: always()）→ HMAC 签名上报 workflow_run 到平台 /webhooks/gitea
         → 平台验签、事件入库、派生 build_test 信号
         → 平台后台线程 POST 判分服务 /grade（GRADER_SERVICE_URL，X-Grader-Token）
@@ -27,23 +27,24 @@
 Python 模板流水线（`.gitea/workflows/ci.yml`）：
 
 1. `lint`：ruff 规范检查；附带「提交邮箱与实名邮箱一致性提示」步骤（不一致输出 warning，不阻断构建）。
-2. `test`：pytest + coverage（门槛 70%，日志输出覆盖率报告）。
+2. `test`：pytest + coverage（门槛 70%），构建 wheel、安装后导入校验，并上传 `python-wheel` 制品。
 3. `assess`：自动测评预检，连续运行两次测试并产出 `report-run1.xml` / `report-run2.xml`（仅确认测试可重复运行；
    正式结论不取自这里，而由平台收到 CI 完成事件后调用判分服务在沙箱中判分）。
 4. `report`：`if: always()` 汇总 `needs.*.result` 得出 `success` / `failure`，用 `AI_EDU_WEBHOOK_SECRET` 计算 HMAC-SHA256 签名后 POST 到
    `http://ai-edu:8080/webhooks/gitea`（`X-Gitea-Event: workflow_run`），payload 与 Gitea `workflow_run` 事件结构对齐，
    由服务端派生 `build_test` 信号。提交邮箱取自 `git log -1 --format=%ae`，保证信号归属到实名学生。
 
-> 流水线只使用 `checkout` 一个远程 Action，其余步骤直接使用 runner 镜像自带的 Python 3，pip 源设为阿里云 PyPI 镜像
-> （清华 TUNA 镜像在 2026-12 实测返回 `403 Forbidden`，故切换），避免 `setup-python` 从 GitHub 下载解释器导致国内网络超时；
-> 制品不再上传，评估结果以日志与 junit 文件为准。
+> 流水线使用 Gitea 兼容的 `checkout` 与 `upload-artifact` Action，其余步骤直接使用 runner 镜像自带的 Python 3；
+> pip 源设为阿里云 PyPI 镜像，避免 `setup-python` 从 GitHub 下载解释器导致国内网络超时。Python 的 wheel 作为
+> `python-wheel` 制品保存；C++ 的测试可执行文件与覆盖率报告打包为 `cpp-build-and-coverage` 制品。
 
 > **为什么由 CI 主动上报**：Gitea 1.22.3 的 Webhook 事件枚举中不存在 `workflow_run` / `workflow_job`（创建/更新 Hook 时会被服务端回落到仅 `push`），
 > 且该版本尚无 `/repos/{owner}/{repo}/actions/runs` REST API，因此改用「CI 收尾作业主动上报 + `workflow_run` 负载」方案；
 > 服务端 `packages/adapters/gitea.py` 的 `workflow_run` 解析逻辑保持不变，未来升级 Gitea 后可直接切回原生 Webhook 或 API 回补。
 > 每个需要上报的仓库必须配置 Actions Secret `AI_EDU_WEBHOOK_SECRET`（值同服务端 `.env`），否则该步骤打印提示并跳过（`continue-on-error: true`，不影响构建结论）。
 
-C++ 模板流水线：clang-format 检查（apt 源已切换 USTC 镜像）→ `make test`（g++ `-Wall -Wextra -Werror`）→ 同样的 `report-ci-result` 作业。
+C++ 模板流水线：clang-format 检查（apt 源已切换 USTC 镜像）→ `make coverage`（g++ `-Wall -Wextra -Werror --coverage`，
+gcovr 行覆盖率门槛 70%）→ 打包 `test_calculator` 与 `coverage.xml` 并上传制品 → 同样的 `report-ci-result` 作业。
 
 ## 2. 沙箱执行器
 
@@ -67,7 +68,8 @@ C++ 模板流水线：clang-format 检查（apt 源已切换 USTC 镜像）→ `
 | 超时 | 容器内 `timeout -s KILL <timeout_s>s <cmd>` 硬超时；宿主侧 `wait` 最长 `timeout_s+15s`，超时强制 `kill` 后删除容器 |
 
 执行器自身异常（无法连 Docker、镜像不存在、容器启动失败、磁盘满、OOM 等）统一归类为 `infra_error` →
-`UNDETERMINED`。`GRADER_FAULT_INJECT=infra_error` 可注入故障用于验证。
+`UNDETERMINED`。`GRADER_FAULT_INJECT=infra_error` 可注入环境故障；`GRADER_FAULT_INJECT=flaky_once`
+保留首次真实运行、强制第二次失败，用于在隔离容器后端验证偶发不一致的整条判定链。
 
 ## 3. 判分服务（grader）
 
@@ -131,7 +133,8 @@ C++ 模板流水线：clang-format 检查（apt 源已切换 USTC 镜像）→ `
 1. 仅当配置 `GRADER_SERVICE_URL` 且事件为 `X-Gitea-Event: workflow_run`、`action=completed`、`status=completed`、
    `repo`/`head_sha` 合法时触发；后台守护线程执行，不阻塞 Webhook 的 202 响应。
 2. `assessment_id = ci-<owner>-<repo>-<sha 前 12 位>`；已存在则直接返回（同一提交重复投递不会重复判分/重复入库）。
-3. 账号按 `sender.email` → `head_commit.author.email` 顺序查 `identities` 实名映射；未映射记 `account=null`，不猜测。
+3. 账号按 `head_commit.author.email` 优先查 `identities` 实名映射；提交作者缺失时才使用 `sender.email`。
+   提交作者未映射、或操作者与作者映射到不同学生时记 `account=null`，不猜测、不误归属。
 4. 调用 `POST {GRADER_SERVICE_URL}/grade`（请求头 `X-Grader-Token`；HTTP 超时 = `2×assessment_timeout_s + 45s`）。
 5. 结果交给 `record_assessment()`：平台用响应中的 `runs/env_ok/env_reason` 再跑一遍 `judge()` 后幂等写入 `grade_results`，
    同时 `ASSESSMENT_VERDICTS{verdict}` 指标自增，并写审计日志 `assessment.auto`（`actor=system`）。
@@ -139,23 +142,25 @@ C++ 模板流水线：clang-format 检查（apt 源已切换 USTC 镜像）→ `
 
 ## 5. 判定规则（铁律：判不了 ≠ 判错）
 
-`packages/ai_edu/grading.py::judge()` 对每个作业至少运行两次：
+`packages/ai_edu/grading.py::judge()` 要求至少两次运行，并对全部运行状态取集合比较（不是只比较首尾）：
 
 | 运行结果 | 结论 | 原因 |
 | --- | --- | --- |
+| 少于两次有效运行 | `UNDETERMINED` | `insufficient_runs` |
 | 两次均通过 | `PASS` | — |
 | 两次均失败且失败签名一致 | `FAIL` | `deterministic_assertion_failure` |
 | 任一环境/基础设施故障，或 `env_ok=false` | `UNDETERMINED` | `environment_fault` |
 | 超时（含偶发超时） | `UNDETERMINED` | `timeout` |
-| 一次通过一次失败 | `UNDETERMINED` | `flaky_result_mismatch` |
+| 多次运行状态不完全一致（包括 `通过→失败→通过`） | `UNDETERMINED` | `flaky_result_mismatch` |
 | 两次失败但断言不同 | `UNDETERMINED` | `flaky_failure_mismatch` |
+| 多次失败但没有任何失败签名 | `UNDETERMINED` | `missing_failure_signature` |
 
 `UNDETERMINED` 一律 `manual_review=true`，不写入学生失败记录，转教师人工复核。
 
 ## 6. 判定一致性自测
 
 ```bash
-make grader-selftest                                        # local 后端（5 样例，含 flaky）
+make grader-selftest                                        # local 后端（5 样例，含真实跨进程 flaky）
 python3 scripts/grader_selftest.py --backend docker --json-out reports/generated/grader-selftest-docker.json
 python3 scripts/grader_selftest.py --backend engine --json-out reports/generated/grader-selftest-engine.json
 ```
@@ -171,9 +176,10 @@ local 后端输出（本机实测）：
 consistency=100.0% (5/5)
 ```
 
-> 说明：docker / engine 后端每次运行在一次性容器中，`flaky` 样例依赖两次运行间共享状态，因此只在 local 后端验证；
-> 沙箱后端验证 `known_good / known_bad / timeout / env_fault` 4 个用例（一致率 100%）。
-> 故障注入（`GRADER_FAULT_INJECT=infra_error`）在三种后端下均由预检阶段识别为 `infra_error` → 判 `UNDETERMINED`。
+> 说明：local 后端用共享计数器制造真实的两次不一致；docker / engine 的每个容器互相隔离，因此使用
+> `GRADER_FAULT_INJECT=flaky_once` 在第二轮注入失败。三种后端均验证 5 类样例（一致率 100%）：
+> `known_good`、`known_bad`、`timeout`、`flaky`、`env_fault`。
+> 最新实测结果分别见 `reports/generated/grader-selftest-{local,docker,engine}.json`。
 
 ## 7. 部署与配置
 
@@ -212,7 +218,8 @@ docker compose exec -T ai-edu python scripts/verify_auto_assessment.py --repo st
 # 预期最后输出：[4/4] 自动测评完成：verdict=PASS reasons=[]，并打印 grade_results 记录
 ```
 
-> 实测记录（2026-12-23 14:08，WSL2 Docker 栈）：`deploy_grader.sh` 构建 `ai-edu/grader-python:3.12` 并启动 `grader`（`/healthz` backend=engine），engine 沙箱自测 4/4 一致；`verify_auto_assessment.py --repo stu230106/project-a` 输出 `[4/4] 自动测评完成：verdict=PASS reasons=[]`，`assessment_id=ci-stu230106-project-a-70e7f9591047`，两轮判分各 516ms / 534ms；门户 `GET /api/v1/assessments` 可查到该记录，审计日志 `assessment.auto`（actor=`system`）。证据：`reports/generated/auto-assess-e2e-docker-20261223.json`、`reports/generated/grader-selftest-engine.json`。另已实测真实 push 全流程（14:12–14:13）：推送 `tests/test_auto_assess_flow.py` → CI 完成上报 → 3 秒后自动判分 PASS（`ci-stu230106-project-a-26bcd0742abb`，`assignment=ci`），证据 `reports/generated/auto-assess-ci-flow-20261223.json`。CI 模板的收尾作业会以 `workflow_run completed` 负载（HMAC 签名）上报平台，真实 push 触发 CI 完成后走同一链路自动判分。
+> 实测记录（WSL2 Docker 栈）：`deploy_grader.sh` 构建 `ai-edu/grader-python:3.12` 并启动 `grader`（`/healthz` backend=engine）；`verify_auto_assessment.py --repo stu230106/project-a` 输出 `[4/4] 自动测评完成：verdict=PASS reasons=[]`，`assessment_id=ci-stu230106-project-a-70e7f9591047`，两轮判分各 516ms / 534ms；门户 `GET /api/v1/assessments` 可查到该记录，审计日志 `assessment.auto`（actor=`system`）。证据：`reports/generated/auto-assess-e2e-docker-20261223.json`。另已实测真实 push 全流程：推送 `tests/test_auto_assess_flow.py` → CI 完成上报 → 3 秒后自动判分 PASS（`ci-stu230106-project-a-26bcd0742abb`），证据 `reports/generated/auto-assess-ci-flow-20261223.json`。
+> 终版复测中，local、Docker CLI、Docker Engine 三个后端均为 **5/5**，flaky 也通过正式判定链落为 `UNDETERMINED`；结果见 `reports/generated/grader-selftest-{local,docker,engine}.json`。
 
 也可以直接向试点仓库推一个提交，等待 Gitea Actions 完成后在门户「测评结果」页或
 `GET /api/v1/assessments` 查看自动生成的记录。

@@ -50,9 +50,21 @@ jobs:
               /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
             apt-get update -qq && apt-get install -y -qq --no-install-recommends python3-pip
           fi
-          python3 -m pip install -q pytest pytest-cov || python3 -m pip install -q --break-system-packages pytest pytest-cov
+          python3 -m pip install -q pytest pytest-cov build || python3 -m pip install -q --break-system-packages pytest pytest-cov build
       - name: Run unit tests with coverage
         run: python3 -m pytest --cov=src --cov-report=term-missing --cov-fail-under=70
+      - name: Build Python wheel
+        run: |
+          python3 -m build --wheel --outdir dist
+          python3 -m pip install --quiet --force-reinstall dist/*.whl || python3 -m pip install --quiet --break-system-packages --force-reinstall dist/*.whl
+          python3 -c "from homework.calculator import add; assert add(1, 2) == 3"
+          ls -lh dist/*
+      - name: Upload wheel artifact
+        uses: https://gitea.com/actions/upload-artifact@v3
+        with:
+          name: python-wheel
+          path: dist/*.whl
+          if-no-files-found: error
 
   assess:
     runs-on: ubuntu-latest

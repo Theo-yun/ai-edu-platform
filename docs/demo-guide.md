@@ -45,7 +45,7 @@
 3. 打开 Actions：<https://localhost/alice/project-a/actions>，点最新一次运行，展示 4 个作业全绿：
    - `lint`（ruff / 静态检查）
    - `test`（pytest，覆盖率门槛 70%）
-   - `assess`（调用自动判分）
+   - `assess`（测试可重复性预检；正式结论由平台在 CI 上报后调用沙箱判分服务异步生成）
    - `report-ci-result`（`if: always()` 汇总结果并 HMAC 签名上报 AI_EDU；因为 Gitea 1.22 没有 `workflow_run` Webhook）
 4. 切到终端 A 验证信号（秒级入库；接口需登录，先换取会话 Cookie）：
 
@@ -59,7 +59,7 @@
 
    预期：最上面出现刚才 commit 的 `code_commit` 信号；等 CI 完成后同一账号下还会出现 `build_test` 信号。未登录直接访问该接口会返回 `401`（答辩时可顺带说明权限校验生效）。
 
-- 一句话点：事件按内容指纹幂等，重复投递不会产生重复信号；适配器 `packages/adapters/gitea.py` 独立于核心 `packages/ai_edu/`，核心代码不改一行。
+- 一句话点：事件按内容指纹幂等，重复投递不会产生重复信号；Gitea 的验签、协议解析与回填逻辑隔离在 `packages/adapters/gitea.py`，事件/信号/重放模型不依赖 Gitea。不要宣称整个分支绝对 0 行，准确口径见 `docs/adapter-isolation-evidence.md`。
 - 兜底：现场推送来不及触发或网络抖动时，直接展示已有的 Actions 运行页和历史信号查询结果，不要久等。
 
 ### 第 3 幕 自动判分三态（约 1.5 分钟）
@@ -75,8 +75,9 @@ python3 scripts/grader_selftest.py --backend docker
 - `known_good → PASS`
 - `known_bad → FAIL`（`deterministic_assertion_failure`，两次失败签名一致才判错）
 - `timeout → UNDETERMINED`（`timeout`，可能是机器抖动，不自动判错）
+- `flaky → UNDETERMINED`（生产后端在第二轮受控注入失败，验证偶发不一致不记学生失败）
 - `env_fault → UNDETERMINED`（`environment_fault`，注入 Docker 不可用故障）
-- `consistency=100.0% (4/4)`；`flaky` 在 docker 后端跳过（每次独立容器，无法跨运行共享状态），local 后端 5/5。
+- `consistency=100.0% (5/5)`；local、Docker CLI、Docker Engine 三种后端一致。
 
 一句话点：「判不了 ≠ 判错」：环境故障、超时、两次结果不一致一律转人工；沙箱无网络、只读根文件系统、非 root、限制 CPU/内存/PID、硬超时。
 兜底：直接打开 JSON 留档讲解。
@@ -127,18 +128,19 @@ python3 scripts/grader_selftest.py --backend docker
 
 ### 第 7 幕 总结与后续计划（约 30 秒）
 
-- 打开 `docs/verification.md`：任务书 13 项中 **9 项已实测达标**（CI、判分、Webhook、去重、核心 0 改动、迁移重放、备份、滚动更新、压测）。
+- 打开 `docs/verification.md` 与 `docs/taskbook-checklist.md`：设计任务、8 组技术指标和主要可展示成果均已有实现与证据。
 - 主动说明待办（不回避）：
-  1. 试点规模数据（≥5 仓库 / ≥50 实名账号）：目前为演示账号，下一步批量生成并标注「演练数据」；
-  2. 等保二级逐条证据截图待补（清单与整改台账已有）；
-  3. 可用率 ≥99.5% 需长期观测累积；
-  4. 论文、演示视频待完成（需学校模板与时间要求）。
+  1. 55 个身份、6 个项目仓库是仿真试点，不是实际班级长期运营；学期可用率≥99.5%仍需真实长期观测；
+  2. k3s 在 WSL2 单节点完成工程演练，校内服务器长期运行需现场资源；
+  3. R8 可信计算受 WSL 无 vTPM/Secure Boot 限制，已给补偿说明，不等同正式等保测评结论；
+  4. “核心绝对0行”无法从缺失的原始历史中补造 diff，应表述为“Gitea 业务逻辑通过适配器隔离”；
+  5. 论文、演示视频需按学校模板完成，现场演练需本人熟练操作。
 - 结尾：「所有数字都有 JSON 原始记录和报告在 `reports/generated/`，过程记录在 `docs/change-log.md`，可以现场查证。」
 
 ## 2. 三分钟精简版（时间紧时只演 4 个画面）
 
 1. Gitea `alice/project-a` 的 Actions 全绿页面 + 终端查询信号 JSON；
-2. 终端 `python3 scripts/grader_selftest.py --backend docker` 输出 4/4；
+2. 终端 `python3 scripts/grader_selftest.py --backend docker` 输出 5/5（含受控 flaky）；
 3. Grafana「AI_EDU 平台总览」大盘；
 4. `docs/verification.md` 指标对照表 + 三份演练报告文件名。
 

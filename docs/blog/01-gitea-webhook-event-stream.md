@@ -1,80 +1,48 @@
-# 把 Gitea Webhook 做成可重放的事件流：幂等、实名映射与 0 行核心改动
+# 把 Gitea Webhook 做成可重放的事件流：幂等、实名归属与适配器隔离
 
 > 技术博客 01 · AI_EDU 教学智能体平台实践
 
-项目制教学里，教师最想知道两件事：**学生到底写了多少代码、提交得稳不稳**。原先教学智能体只能读本机 git 日志，
-换台机器就断档；一旦接入线上 Gitea，又冒出三个工程问题：
+项目制教学中的代码散落在个人电脑和外网平台，教师难以观察真实开发过程。本文记录我们用“事件流 + 内容指纹幂等 + 实名映射 + 适配器隔离”把 Gitea 提交与 CI 结果接入 AI_EDU 的实践；同时说明一次真实的身份归属缺陷，以及为什么不能夸大“核心 0 行改动”。
 
-1. Webhook 重复投递怎么办？（Gitea 超时会重试，网络抖动也会重发）
-2. 学生用私人邮箱提交，算谁的？（宁可少记，不能记错人）
-3. 以后要换 GitLab/Gitee，核心判定代码会不会被改得面目全非？
+## 1. 事实与解释分离
 
-本文记录我们用「事件流 + 内容指纹幂等 + 实名映射跳过 + 纯函数派生」解决这三个问题的做法。
+外部事实只追加到 `events`，标准信号 `code_commit`、`build_test` 由事件流派生：
 
-## 1. 事件只追加，派生随时可丢
-
-我们把外部事实（提交、CI 结果）只写入一张 `events` 表，字段包含 `event_type`、`idempotency_key`（唯一）、
-`occurred_at`、`payload`。标准信号 `code_commit` / `build_test` 不直接由 Webhook 写入，而是由事件流派生：
-
-```
-Webhook/API ──► events（事实，只追加）
-                  │  derive(events, identities)  ← 纯函数
-                  ▼
-           signals（code_commit / build_test） + identity_skips（未映射审计）
+```text
+Webhook / API → events（只追加事实）
+                    │ derive(events, identities)
+                    ├─ signals（code_commit / build_test）
+                    └─ identity_skips（未映射或身份冲突审计）
 ```
 
-这样做的好处是：派生表随时可以 `DELETE` 后重算。我们提供 `make replay`：计算重放前后的规范化 SHA-256 摘要，
-再和「直接从事件推导的期望摘要」比对，三者一致才算通过。SQLite 迁移 PostgreSQL 时，用 `--against`
-比对两个库里同一批事件推导出的摘要，迁移是否等价一目了然。
+`make replay` 会从事件重算两份派生结果，比较规范化 SHA-256 摘要；SQLite 迁移 PostgreSQL 后用 `--against` 跨库比较，避免“表迁过去了但解释结果变了”。
 
-## 2. 幂等不靠 Delivery ID，而靠内容指纹
+## 2. 幂等由内容决定
 
-很多接入教程用 `X-Gitea-Delivery` 做幂等键。它挡得住「同一次投递重试」，挡不住「人工重发」「队列补发」——
-同一次 push 换个 delivery id 就是一条新事件，信号就重复了。
+仅靠 `X-Gitea-Delivery` 只能挡住同一次投递的重试，挡不住人工重发或队列补发更换 delivery id。我们把事件类型、来源和稳定业务引用组成 `source_ref`，再计算内容指纹作为 `idempotency_key`。数据库以唯一约束和 `ON CONFLICT DO NOTHING` 幂等写入，重复投递只增加 `duplicates` 计数。
 
-我们的做法是让幂等键由事件类型 + 仓库 + 提交 SHA / 运行 ID 计算：
+## 3. 实名归属：宁可少记，不能记错
 
-```python
-idempotency_key = sha256("|".join([event_type, source, source_ref]))
-# 例：commit.pushed|gitea|class-2301/project-a:push:<after_sha>
-#     ci.completed|gitea|class-2301/project-a:run:<run_id>:completed
-```
+原先 CI 信号先匹配触发者邮箱，再匹配提交作者。这会在教师重跑、管理员代推时把学生成果记到操作者名下。最终实现改为：
 
-写入使用 `INSERT ... ON CONFLICT (idempotency_key) DO NOTHING`，SQLite 与 PostgreSQL 通用。
-重复投递只会让 `duplicates` 计数 +1，不会多出事件或信号。
+- 提交作者邮箱是权威来源，且必须精确映射到 `identities`；
+- 作者存在但未映射时，不回退到操作者；
+- 作者与操作者分别映射到不同学生时，视为身份冲突，写入审计并跳过；
+- 只有作者缺失时才允许使用操作者邮箱。
 
-## 3. 实名映射：映射不到就跳过，并留下审计
+这条规则的核心不是“识别得更聪明”，而是对不确定归属保持克制。
 
-学生账号与学号、实名邮箱在 `identities` 表绑定。派生 `code_commit` 时按提交的 `author_email`（统一转小写）查表：
+## 4. 适配器隔离与“0 行”的真实口径
 
-- 查到 → 生成 `code_commit:{repo}:{sha}` 信号；
-- 查不到 → **不生成信号**，在 `identity_skips` 写一条 `unmapped_email` 记录。
+`packages/adapters/gitea.py` 负责 HMAC 验签、Gitea 载荷翻译、REST API 回补；事件、信号、重放与判分模型只处理统一事件，不识别 Gitea 类型。因此可以说 **Gitea 接入业务通过适配器隔离**。
 
-教师可以在后台看到「哪些提交没算进去、因为哪个邮箱没绑定」，而不是看到一份被猜错归属的统计。
-CI 模板里也加了一步「提交邮箱一致性提示」：`git log -1 --format=%ae` 与 `STUDENT_EMAIL` 不一致时输出 warning。
+但本项目最初没有使用 Git，无法还原适配器切换前后的历史 diff；后续自动测评接线和判定正确性增强也确实修改了 `packages/ai_edu/`。因此公开材料不能宣称“整分支绝对 0 行”。我们在证据文档中明确区分“架构隔离成立”和“历史 diff 不足”，避免用不可审计的结论包装项目。
 
-## 4. 适配器只采集：换平台动 0 行核心
+## 5. 最终验证
 
-`packages/adapters/gitea.py` 负责三件事：HMAC-SHA256 验签、把 `push` / `workflow_run` 载荷翻译成标准事件、
-用 REST API 回补历史提交与 Actions 运行记录。核心包不认识「Gitea」这个词——它只处理 `commit.pushed` 与
-`ci.completed` 两种事件。
+- 全量自动化测试 74 项通过，包含重复投递、未映射跳过、身份冲突、重放摘要、自动测评幂等与真实 HTTP 端点；
+- WSL2 全栈中，实名 push 到 `code_commit` 可见约 2.9 秒（目标 ≤60 秒）；重复投递不产生重复信号；
+- SQLite 基线迁移真实 PostgreSQL 临时库后，全班派生摘要一致；
+- Gitea 模板 CI 已真实验证 Python wheel 与 C++ 二进制/覆盖率报告上传。
 
-接入层的测试也只测适配器：错误签名 401、删除分支忽略、同载荷多次投递只入库一次、`workflow_run` 非 completed 忽略。
-核心的测试则完全不依赖 Gitea。
-
-## 5. 实测结果
-
-在本机（Windows 11 / Python 3.13 / SQLite）上：
-
-- 25 个自动化测试全部通过，其中 Webhook 端到端用例真实起 HTTP 服务、真实签名、真实重复投递；
-- `make seed` 写入 13 条事件（含 1 条未实名邮箱提交），派生 12 条信号（4 条 `code_commit`、8 条 `build_test`）
-  和 1 条 `identity_skips`；
-- `make replay` 摘要前后一致：`25203f33…ba1e8d`。
-
-## 6. 还没做的与下一步
-
-- Webhook 到信号入库的真实延迟（目标 ≤1 分钟）需在虚拟机部署 Gitea 后压测，当前是同步物化，理论上就是一次事务耗时；
-- API 回补的分页与断点续传还需要接入真实的 Gitea 1.22 实例验证；
-- 事件表目前没有做分区/归档，一个学期量级（万级行）没有问题，跨学期需要加归档策略。
-
-把「事实」和「解释」分开，是这套采集链路最值钱的一条经验：事实只追加、解释可重算，出了错也能重放回来。
+事件采集最值得保留的经验是：事实只追加，解释可重算；适配器负责翻译平台差异，身份不确定时宁可留审计，也不猜一个看似合理的答案。

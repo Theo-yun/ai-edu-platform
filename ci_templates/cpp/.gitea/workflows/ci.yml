@@ -16,7 +16,7 @@ jobs:
         run: |
           sed -i 's|http://archive.ubuntu.com/ubuntu|https://mirrors.ustc.edu.cn/ubuntu|g; s|http://security.ubuntu.com/ubuntu|https://mirrors.ustc.edu.cn/ubuntu|g' \
             /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list 2>/dev/null || true
-          apt-get update -qq && apt-get install -y -qq --no-install-recommends g++ make clang-format
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends g++ make clang-format gcovr
       - name: Format check
         run: |
           find src tests -name '*.cpp' -o -name '*.hpp' | xargs clang-format --dry-run --Werror
@@ -31,8 +31,20 @@ jobs:
           if [ "$ACTUAL" != "$(echo "$STUDENT_EMAIL" | tr 'A-Z' 'a-z')" ]; then
             echo "::warning::提交邮箱 $ACTUAL 与实名绑定邮箱不一致，本次提交可能无法计入学生档案"
           fi
-      - name: Build and test
-        run: make test && ls -lh build/test_calculator
+      - name: Build and test with coverage
+        run: make coverage
+      - name: Package build artifacts
+        run: |
+          mkdir -p dist
+          tar -czf dist/cpp-test-calculator-linux-x86_64.tar.gz -C build test_calculator
+          cp coverage.xml dist/coverage.xml
+          ls -lh dist/*
+      - name: Upload C++ artifacts
+        uses: https://gitea.com/actions/upload-artifact@v3
+        with:
+          name: cpp-build-and-coverage
+          path: dist/*
+          if-no-files-found: error
 
   report:
     name: report-ci-result

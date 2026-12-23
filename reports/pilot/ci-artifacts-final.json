@@ -1,0 +1,51 @@
+{
+  "environment": "WSL2 Docker Compose; Gitea 1.22.3; act_runner 0.2.11; Gitea Actions runner image ubuntu-latest",
+  "result": "passed",
+  "runs": [
+    {
+      "repository": "class-2301/template-python",
+      "run_id": 68,
+      "jobs": {
+        "lint": "success",
+        "test": "success",
+        "assess": "success",
+        "report-ci-result": "success"
+      },
+      "artifacts": [
+        {
+          "name": "python-wheel",
+          "path": "homework_python_template-0.1.0-py3-none-any.whl",
+          "size_bytes": 1659,
+          "compressed_size_bytes": 1075
+        }
+      ]
+    },
+    {
+      "repository": "class-2301/template-cpp",
+      "run_id": 69,
+      "jobs": {
+        "build-test": "success",
+        "report-ci-result": "success"
+      },
+      "artifacts": [
+        {
+          "name": "cpp-build-and-coverage",
+          "path": "coverage.xml",
+          "size_bytes": 1094,
+          "compressed_size_bytes": 438
+        },
+        {
+          "name": "cpp-build-and-coverage",
+          "path": "cpp-test-calculator-linux-x86_64.tar.gz",
+          "size_bytes": 12510,
+          "compressed_size_bytes": 12510
+        }
+      ]
+    }
+  ],
+  "notes": [
+    "Run 68/69 were triggered after updating both template repositories through the Gitea API.",
+    "The local WSL verification temporarily mapped git.class2301.edu.cn to the Docker network gateway and disabled Node TLS verification in the runner job container because the demo uses a self-signed certificate; the temporary runner configuration was restored after verification.",
+    "The portable fix retained in the repository is the Nginx route for /api/actions_pipeline/ to Gitea. Production runners must resolve GITEA_ROOT_URL and trust its TLS certificate."
+  ]
+}

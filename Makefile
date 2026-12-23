@@ -19,8 +19,8 @@ install:
 	$(PYTHON) -m pip install -q -r requirements-dev.txt
 
 check:
-	$(PYTHON) -m compileall -q packages tests scripts
-	$(PYTHON) -m ruff check packages tests scripts
+	$(PYTHON) -m compileall -q packages tests scripts services
+	$(PYTHON) -m ruff check packages tests scripts services
 
 test:
 	$(PYTHON) -m pytest
