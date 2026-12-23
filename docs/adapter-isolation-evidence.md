@@ -16,11 +16,13 @@
 
 ```text
 41bf061 (main) chore: 基线快照（由 2026-12-23 01:10 客户化改造前备份重建）
-a708b99 (HEAD -> feature/portal-customization) feat: 门户客户化与任务书第四轮补齐（R2/R8 书面说明、AI 使用记录、数据合规、周报、Grafana 截图）
+a708b99 feat: 门户客户化与任务书第四轮补齐（R2/R8 书面说明、AI 使用记录、数据合规、周报、Grafana 截图）
+380dc6b docs: 补充适配器隔离与核心 0 行改动证据说明
+db4257c (HEAD -> feature/portal-customization) docs: 同步 Git 仓库与核心 0 行证据状态
 ```
 
 - 分支差异：`git diff --stat main..HEAD` 共 24 个文件（前端 `frontend/`、部署 Compose 端口、`docs/`、`reports/security-evidence/`、`README.md`），其中 `packages/ai_edu/`、`packages/adapters/` 差异为 **0 行**。
-- 跟踪范围：`git ls-files` 共 155 个文件；`.env`、`data/`、`backups/`、`reports/generated/` 由 `.gitignore` 排除；未跟踪真实密钥（`git grep` 比对实际口令 0 命中）。
+- 跟踪范围：`git ls-files` 共 156 个文件；`.env`、`data/`、`backups/`、`reports/generated/` 由 `.gitignore` 排除；未跟踪真实密钥（`git grep` 比对实际口令 0 命中）。
 
 ## 3. 代码层证据
 
