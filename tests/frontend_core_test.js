@@ -15,6 +15,13 @@ global.document = { documentElement: { dataset: {} } };
 require(path.join(__dirname, '..', 'frontend', 'assets', 'core.js'));
 const A = global.AIEDU;
 
+// 旧考试页不能继续藏在通用视图中：若正式 exam.js 未加载，路由应明确缺失而不是静默回退。
+require(path.join(__dirname, '..', 'frontend', 'assets', 'views.js'));
+assert.equal(A.views.exam, undefined);
+require(path.join(__dirname, '..', 'frontend', 'assets', 'exam.js'));
+assert.equal(typeof A.views.exam.render, 'function');
+assert.equal(typeof A.views.examManage.render, 'function');
+
 const aliceKey = A.examDraftKey('midterm-2026', { username: 'alice' });
 const bobKey = A.examDraftKey('midterm-2026', { username: 'bob' });
 assert.notEqual(aliceKey, bobKey);
