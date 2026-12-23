@@ -6,8 +6,8 @@
 
 | # | 任务书指标 | 实现位置 | 验证方式 | 当前状态 |
 | --- | --- | --- | --- | --- |
-| 1 | 托管试点班级全部在研项目仓库（≥5 个），实名绑定账号 ≥50 个 | Gitea + PostgreSQL（compose/k3s）、`scripts/bootstrap_gitea.py`、`scripts/users.example.json` | Gitea API 统计仓库数；`identities` 表计数 | 代码就绪，数量待虚拟机运营后统计 |
-| 2 | 项目仓库 CI 覆盖率 100%，流水线排队时间 P95 ≤2 分钟 | `ci_templates/{python,cpp}/.gitea/workflows/ci.yml`、Runner 配置、`scripts/ci_metrics.py` | Gitea Actions 运行记录导出统计（`python scripts/ci_metrics.py ...`） | **已实测（演示样本 n=10）**：已接入 CI 仓库 3/3（2 模板 + `alice/project-a`）；排队时间 2.2~37.3s（均值 15.1s，保守 P95=**37.3s** ≤120s）；Python 测试覆盖率 **100%**（alice 6 passed / 模板 3 passed，`pytest-cov` 门槛 70%）；明细 `reports/generated/ci-metrics-20261218.json`。长期运营样本需继续累积 |
+| 1 | 托管试点班级全部在研项目仓库（≥5 个），实名绑定账号 ≥50 个 | Gitea + PostgreSQL（compose/k3s）、`scripts/bootstrap_gitea.py`、`scripts/users.example.json`、`scripts/seed_pilot.py` | Gitea API / `repository` 表统计仓库数；`identities`、`users`、`"user"` 表计数 | **已实测（2026-12-23 试点造数，演示环境按真实流程生成）**：在研项目仓库 **6** 个（`stu230106..stu230110` 的 `project-a`..`project-e` + `alice/project-a`，共 8 个 Gitea 仓库含 2 模板）；实名绑定账号 **55** 条 `identities`（5 演示 + 50 试点 `stu230106..stu230155`，学号 2328921006..2328921055）、门户学生 55、Gitea 新建实名账号 50；抽检 `stu230106` 登录 200；明细 `reports/pilot/README.md`、`pilot-20261223.json`。注：账号为虚构数据，真实班级长期运营数据待上线观测 |
+| 2 | 项目仓库 CI 覆盖率 100%，流水线排队时间 P95 ≤2 分钟 | `ci_templates/{python,cpp}/.gitea/workflows/ci.yml`、Runner 配置、`scripts/ci_metrics.py`、`scripts/seed_pilot.py --steps collect` | Gitea `action_run` 表 + Actions 作业日志导出统计 | **已实测（试点复测 n=19，2026-12-23）**：项目仓库 CI 覆盖率 **6/6=100%**（5 个试点仓库 15/15 运行成功 + `alice/project-a` 3 成功 1 历史失败）；排队时间（`action_run.started−created`，nearest-rank）均值 10.6s、**P95=60s**（最大 60s，≤120s；`project-c` 同批 3 仓库并发等待 runner 空槽 60s/55s/60s）；Python 覆盖率 **100%**（试点 4 passed / alice 6 passed，门槛 70%）；首轮 n=10 旧口径（提交→首个作业日志）2.2~37.3s、保守 P95 37.3s 仍有效（`reports/generated/ci-metrics-20261218.json`）；试点明细 `reports/pilot/{README.md,pilot-20261223.json}`。单次运行平均 97.5s、最长 140s（4 作业串行 + `force_pull`）。试点第 3 轮配置 Webhook/Secret 后 5 名学生各上报 `code_commit` + `build_test` 1 条（平台 signals 18→28、events 37→47）。长期运营样本待真实班级累积 |
 | 3 | 自动测评已知正确/错误样例判定一致率 100%；故障注入环境故障 100% 判「未判定」 | `packages/grader/`、`packages/ai_edu/grading.py`、`scripts/grader_selftest.py` | `make grader-selftest`（local 后端 5 样例）；`python scripts/grader_selftest.py --backend docker`（生产沙箱 4 样例） | **均已实测 100%**：local 后端 5/5（含 flaky）；生产 Docker 沙箱 4/4（known_good→PASS、known_bad→FAIL、timeout→UNDETERMINED(timeout)、env_fault→UNDETERMINED(environment_fault)；flaky 因每次独立容器跳过）；结果见 `reports/generated/grader-selftest-docker.json` |
 | 4 | Webhook 事件到信号入库延迟 ≤1 分钟 | `packages/adapters/gitea.py`、`materialize()` 同步物化 | 对比 Gitea Webhook 响应时间戳与 `signals.occurred_at`/事件 `ingested_at`；`ai_edu_last_ingest_timestamp_seconds` | **已实测（WSL2 全栈）**：alice 实名 push 返回到 `/api/v1/signals` 可见 `code_commit` 用时 2.9s（≤60s） |
 | 5 | 重复投递不产生重复信号 | `events.idempotency_key` 内容指纹 + `ON CONFLICT DO NOTHING`；`signals` 按 `signal_id` 去重 | `tests/test_adapter_gitea.py`、`tests/test_events_signals.py` | **已实测通过** |
@@ -101,7 +101,7 @@
 - **证据脚本修正**：镜像摘要改为优先 `docker compose config --images` 并过滤 `#/$` 回显行，消除 WARN 误报；cAdvisor 默认镜像走 `gcr.m.daocloud.io` 镜像源；`sudo -n ufw status` 在 sudo 缓存过期后会失败，脚本新增读取 `/etc/ufw/ufw.conf`（`ENABLED=yes`）与 `systemctl is-active/enabled ufw` 作为 R1 判定依据，并在 `10-backup-and-schedule.txt` 同时检出 `ai-edu-backup.timer` 与 rclone remote 时把 R5 判为 `[OK]`（需在 WSL 以普通用户执行一次 `rclone config create ai-edu-onedrive local`，使 `rclone listremotes` 在非 root 下可见）。
 - **R4 漏洞扫描（2026-12-23）**：以容器方式运行 `aquasec/trivy:0.58.2`（漏洞库经 DaoCloud 镜像 `ghcr.m.daocloud.io/aquasecurity/trivy-db`）扫描 `ai-edu/platform:1.0.0`（Debian 13.8 基础镜像）：首轮 **HIGH 64 / CRITICAL 0**（去重 21 个 CVE）；`docker pull python:3.12-slim`（新 digest `sha256:d34834…e7eb70c14`）重建镜像后复扫 **HIGH 53 / CRITICAL 0**（去重 16 个 CVE），消除 5 个 `fixed` 项（openssl/libssl 2 项、libzstd1、glibc、shadow），剩余全部为 `affected/fix_deferred`（上游 Debian 13 尚无修复）；应用层 Python 包两轮均无 HIGH/CRITICAL；三个 Dockerfile 基础镜像已固定该 digest；记录与处置/复扫计划见 `reports/security-evidence/r4-trivy/`。
 - **R3 管理员安全配置（2026-12-23）**：归档四张截图——`R3-gitea-login.png`（登录页无注册入口，`DISABLE_REGISTRATION=true`）、`R3-gitea-admin-users.png`（管理后台 6 个账号，`gitadmin` 为管理员；经 localhost 访问时的 ROOT_URL 提示属正常）、`R3-grafana-users.png`（仅 `admin`，`GF_USERS_ALLOW_SIGN_UP=false`）、`R3-portal-lockout-429.png`（已存在账号 `teacher` 前 5 次 `HTTP 401`、第 6 次 `HTTP/2 429` + `retry-after: 600` + 「登录失败次数过多，请 10 分钟后再试」；不存在的用户名不计数以防枚举/恶意锁定；验证后已清理锁定记录 `DELETE 1`）。Gitea 无内置失败锁定，以关闭公开注册 + 管理员建号 + 强口令控制，如实记录。
-- **剩余（截至第三轮）**：R2/R8 书面说明；任务书试点规模、Git 仓库与核心 0 行改动证据、磁盘写满/证书过期演练、论文/视频/周报。（R2/R8、Git 仓库与核心 0 行证据、周报已在 2026-12-23 补齐；磁盘写满/证书过期演练见下节；试点规模、论文/视频待完成。）
+- **剩余（截至第三轮）**：R2/R8 书面说明；任务书试点规模、Git 仓库与核心 0 行改动证据、磁盘写满/证书过期演练、论文/视频/周报。（R2/R8、Git 仓库与核心 0 行证据、周报已在 2026-12-23 补齐；磁盘写满/证书过期演练见下节；试点规模见「试点规模造数与 CI 复测」节；剩余论文/视频与真实长期运营数据。）
 
 ## 门户客户化改造验证（2026-12-23，WSL2 全栈）
 
@@ -133,6 +133,16 @@
 - **留档**：`reports/security-evidence/drill-disk-tls-20261223/`（`README.md` + `01-dingtalk-disk-firing-resolved.png`、`02-dingtalk-tls-firing-resolved.png`）、`reports/generated/drill-disk-tls-20261223T102906.{json,log}`（第一轮，磁盘场景通过、证书场景因上述缺陷未触发超时恢复）、`reports/generated/drill-disk-tls-20261223T105318.{json,log}`（第二轮 `tls` 模式，证书场景通过）；`docs/runbook.md` §2/§4 已补演练记录与排查要点。
 - **结论**：任务书 7.2 要求的四类场景（服务宕机、磁盘写满、数据库损坏恢复、证书过期）均已有演练记录；磁盘场景为阈值注入（已如实说明边界）。
 
+## 试点规模造数与 CI 复测（2026-12-23 11:25–11:45，WSL2 全栈实测）
+
+- 新增 `scripts/seed_pilot.py`（幂等，`accounts`/`repos`/`push`/`collect` 四步；`--student-password` 未给时随机生成、明文仅写 gitignored `reports/generated/pilot-credentials-*.json`）。由 Windows 本机经 WSL 转发端口直连 Gitea（`127.0.0.1:3000`）与 PostgreSQL（`127.0.0.1:5432`，安装 `requirements.txt` 中的 `psycopg[binary]`）执行。
+- **账号**：生成 50 名试点学生 `stu230106..stu230155`（学号 2328921006..2328921055，姓名/邮箱为虚构姓名池组合），写入 `identities`、门户 `users`（student，含 `student_no`/`account`，PBKDF2 哈希）与 Gitea 同名账号（`must_change_password=true`）；合计 `identities` 55、门户学生 55、Gitea 用户 56（另 1 组织）。抽检 `stu230106` 经门户 `POST /api/v1/auth/login` 返回 200（角色 student、学号 2328921006）。
+- **仓库与提交**：`stu230106..stu230110` 从 `class-2301/template-python` 生成 `project-a`..`project-e`（生成模板仓库本身不触发 Actions）；每仓库追加 3 次提交（`test: 补充负数相加单元测试`、`docs: 补充试点记录说明`、`docs: 验证 CI 结果上报平台`，作者为试点学生），按每批 3 个仓库并发推送；第 3 轮前为 5 个仓库配置 Webhook（push → `http://ai-edu:8080/webhooks/gitea`）与 `AI_EDU_WEBHOOK_SECRET`/`STUDENT_EMAIL` Secret。
+- **CI 结果**：试点 5 仓库 15/15 运行成功，覆盖率均 100%（4 passed）；`alice/project-a` 4 次运行 3 成功 1 历史失败（`ci: use aliyun pypi mirror`，9s 失败无覆盖率）。排队（`started−created`）样本 n=19（试点 15 + alice 4）：0,0,0,1,1,1,1,2,2,2,2,2,3,3,3,4,55,60,60 s，均值 10.6s、P95（nearest-rank，第 19 个）=60s、最大 60s；试点 n=15 P95 亦 60s；运行时长试点 85–140s（均值 97.5s，4 作业串行 + `force_pull`）。
+- **留档**：`reports/pilot/README.md`（范围、明细表、口径、局限）、`reports/pilot/pilot-20261223.json`（与 `reports/generated/pilot-20261223.json` 相同）；`docs/taskbook-checklist.md` 更新指标 (1)(2)、⑧ 平台运营数据、第六节与新增第十二节；`docs/change-log.md`、周报同步。试点前 `identities`/`users` 快照存于 `backups/ai_edu-pilot-pre-identities-users-20261223.json`（项目外 backups 目录）。
+- **平台侧联动**：第 3 轮完成后平台收到 5 条 `code_commit` 与 5 条 `build_test`（account `stu230106..stu230110`，occurred_at 2026-12-23T03:39–03:43Z），`events` 37→47（`commit.pushed` 28、`ci.completed` 19）、`signals` 18→28（`code_commit` 12、`build_test` 16），无 `identity_skips`。
+- **局限**：账号/仓库/提交为演示环境按真实流程生成的数据（虚构姓名），非真实班级长期运营；排队样本为「每批 3 个并发」轻负载（n=19），全班同时集中提交时 runner capacity=2 排队会显著变长，生产需按 `docs/capacity-plan.md` 扩容 runner；长期可用率与真实服务人数仍缺。
+
 ## 常用验证命令（WSL2 仓库根目录）
 
 ```bash
@@ -157,4 +167,8 @@ deploy/backup/backup.sh && deploy/backup/drill.sh
 k6 run -e BASE_URL=https://<host> -e EXAM_USERNAME=teacher -e EXAM_PASSWORD='<teacher 口令>' loadtest/exam.js
 # 6) 故障演练（答辩演示）
 docker compose stop optics-vlab   # 观察告警；再 start 观察恢复
+# 7) 试点造数与 CI 指标复测（需能直连 Gitea 与 PostgreSQL；幂等，可只跑 collect 重新出报告）
+python3 scripts/seed_pilot.py --gitea-url http://127.0.0.1:3000 --gitea-user gitadmin --gitea-password "$GITEA_ADMIN_PASSWORD" \
+  --db "postgresql://ai_edu:$POSTGRES_PASSWORD@127.0.0.1:5432/ai_edu" \
+  --webhook-secret "$AI_EDU_WEBHOOK_SECRET" --steps collect --out reports/generated/pilot-$(date +%Y%m%d).json
 ```

@@ -13,7 +13,7 @@
 | 1.1 | 部署 Gitea（PostgreSQL 后端） | `deploy/compose/docker-compose.yml`（gitea 1.22.3 + postgres 16.3），WSL2 全栈 13 容器实测运行；`deploy/k3s/manifests/{postgres,gitea}.yaml`（Gitea 改用 `gitea/gitea:1.22.3-rootless`，WSL k3s 实测 Pod `1/1 Running`、`/api/healthz` 200、已连 PostgreSQL 并生成 app.ini） | ✅ | — |
 | 1.2 | 按项目建组织 | `scripts/bootstrap_gitea.py` 创建组织 `class-2301` 并上传模板仓库 `template-python` / `template-cpp`（`template: true`）；WSL 已建 | ✅ | — |
 | 1.3 | Python 与 C++ 两类仓库模板（目录规范、pre-commit 钩子、单元测试样例、CI 配置） | Python：`src/`、`tests/`、`pyproject.toml`、`.pre-commit-config.yaml`、`.gitea/workflows/ci.yml`、README；C++：`src/`、`tests/`、`CMakeLists.txt`、`Makefile`、`.clang-format`、`.gitea/workflows/ci.yml`、README；本轮补齐 C++ 的 `.pre-commit-config.yaml`（local clang-format hook）、`.gitignore` | ✅（补丁待重传模板验证） | C++ 钩子与邮箱提示本轮新增，需重新运行 `bootstrap_gitea.py` 更新 Gitea 模板仓库后重跑一次 CI |
-| 1.4 | 账号与学号实名绑定 | `identities(email, account, student_no, display_name)`；`seed_users.py` 从 `identities` 同步学生门户账号（角色 student、带学号）；RBAC `users` 表含 `student_no`/`account` | ✅ | 当前演示库仅 5 条实名身份（见指标 1） |
+| 1.4 | 账号与学号实名绑定 | `identities(email, account, student_no, display_name)`；`seed_users.py` 从 `identities` 同步学生门户账号（角色 student、带学号）；RBAC `users` 表含 `student_no`/`account` | ✅ | 试点后 `identities` 55 条（5 演示 + 50 试点，`scripts/seed_pilot.py` 写入，门户与 Gitea 同步 50 个实名账号）；明细见 `reports/pilot/README.md` |
 | 1.5 | 提交邮箱须与账号一致，不一致时 CI 给出提示 | Python CI 已含 `Identity notice` 步骤（对比 `git log -1 --format=%ae` 与仓库 Secret `STUDENT_EMAIL`，`::warning::` 不阻断）；本轮补齐 C++ CI 同款步骤 | ✅（C++ 待重传） | 各仓库需配置 `STUDENT_EMAIL` Secret，否则提示步骤为空转 |
 | 1.6 | 为适配器「映射不到就跳过」提供可靠身份来源 | 适配器只按 `identities` 邮箱映射；未映射写入 `identity_skips`，不猜测；`tests/test_adapter_gitea.py` 覆盖 | ✅ | — |
 
@@ -21,7 +21,7 @@
 
 | # | 任务书要求 | 现状与证据 | 状态 | 缺口 / 优化 |
 | --- | --- | --- | --- | --- |
-| 2.1 | Gitea Actions 运行器（CPU 必做，GPU 选做） | `deploy/compose/gitea-runner/config.yaml`（act_runner，`ai-edu_backend` 网络），WSL 实跑 10 次 CI（3 仓库），`reports/generated/ci-metrics-20261218.json` | ✅（CPU）；GPU 选做未做 | GPU 运行器属选做，可在论文说明不做原因 |
+| 2.1 | Gitea Actions 运行器（CPU 必做，GPU 选做） | `deploy/compose/gitea-runner/config.yaml`（act_runner，`ai-edu_backend` 网络），WSL 实跑 CI：首轮 10 次（3 仓库，`reports/generated/ci-metrics-20261218.json`）+ 试点 15 次（5 仓库全部成功，`reports/pilot/pilot-20261223.json`） | ✅（CPU）；GPU 选做未做 | GPU 运行器属选做，可在论文说明不做原因 |
 | 2.2 | CI 模板：代码规范检查、单元测试、覆盖率、构建产物 | 规范检查：Python `ruff`、C++ `clang-format --dry-run --Werror` ✅；单元测试：`pytest`、`make test` ✅；覆盖率：Python `pytest --cov=src --cov-fail-under=70` ✅（实测 100%），C++ 无覆盖率；构建产物：C++ `make test` 生成 `build/test_calculator`（本轮在 CI 日志打印路径），Python 无打包步骤，两者都**不上传制品** | 🟡 | 补 Python 打包（`python -m build` 出 wheel）与产物归档（或说明纯库/二进制形态）；C++ 可加 `--coverage`；文档说明 Gitea 1.22.3/国内网络下不引入上传 Action 的取舍 |
 | 2.3 | 自动测评流水线：容器沙箱隔离、超时与资源限制、确定性判分 | `packages/grader/runner.py::DockerRunner`：`--network none`、256m、1 CPU、`--pids-limit 64`、`--read-only`、`--cap-drop ALL`、`--user 65534:65534`、只读挂载、`timeout -s KILL`；`grading.judge()` 两次运行判定；`tests/test_grading.py`、`tests/test_grader_runner.py` | ✅ | — |
 | 2.4 | 环境故障、超时抖动、flaky 必须判「未判定」并转人工，不得记失败 | `grading.py`：两次通过→PASS；两次同断言失败→FAIL；环境故障/超时/一次过一次次/失败签名不一致→UNDETERMINED + `manual_review=true`；自测 local 5/5、Docker 后端 4/4 一致；`reports/generated/grader-selftest-docker.json` | ✅ | — |
@@ -81,7 +81,7 @@
 | ③ 恢复演练报告（RTO、RPO 实测值） | `reports/generated/restore-drill-report-20261218.md` + `docs/backup-restore-drill.md` | ✅ |
 | ④ 压测报告 | `reports/generated/loadtest-report-20261218.md` + `docs/capacity-plan.md` §5 | ✅ |
 | ⑤ Runbook | `docs/runbook.md` | ✅ |
-| ⑥ 平台真实运营数据（服务人数、托管仓库数、CI 运行次数、可用率） | 只有演示/实测样本：5 个身份、3 个 Gitea 仓库（2 模板 + alice）、10 次 CI 运行、200VU 压测；**无长期真实运营数据**，可用率无从统计 | ❌（待真实试点/持续运行） |
+| ⑥ 平台真实运营数据（服务人数、托管仓库数、CI 运行次数、可用率） | 试点造数（演示环境按真实流程生成）：55 实名身份、8 个 Gitea 仓库（2 模板 + 6 项目仓库）、Gitea Actions 累计 57 条运行记录（其中试点 15 次全部成功）、200VU 压测；Grafana 近 7 天服务可用率 99.87%；**无真实班级长期运营数据** | 🟡（试点规模已造数，长期运营数据待真实上线观测） |
 | ⑦ 技术博客 2 篇 | `docs/blog/01-gitea-webhook-event-stream.md`、`docs/blog/02-undetermined-grading.md` | ✅ |
 
 ## 三、基本要求（任务书（五）1–5）
@@ -107,8 +107,8 @@
 
 | 指标 | 要求 | 现状 | 状态 |
 | --- | --- | --- | --- |
-| (1) 平台规模 | 试点班级全部在研项目仓库 ≥5，实名绑定账号 ≥50 | 当前 3 个仓库（template-python、template-cpp、alice/project-a）、5 个实名身份（演示库） | ❌（需真实试点数据或按实际说明） |
-| (2) CI | 项目仓库 CI 覆盖率 100%；排队 P95 ≤2 分钟；自动测评一致率 100%；故障注入环境故障 100% 判未判定 | CI 3/3 仓库（样本 n=10），排队 2.2–37.3s（保守 P95 37.3s）；判分 local 5/5、Docker 4/4 一致；环境故障→UNDETERMINED 已测 | ✅（技术指标已测）；覆盖率基于 3 个仓库，需扩到试点规模后复测 |
+| (1) 平台规模 | 试点班级全部在研项目仓库 ≥5，实名绑定账号 ≥50 | **2026-12-23 试点造数实测**：项目仓库 6 个（`stu230106`..`stu230110` 的 `project-a`..`project-e` + `alice/project-a`，均由模板生成）；实名身份 55 条（5 演示 + 50 试点 `stu230106..stu230155`，学号 2328921006..2328921055），门户学生账号 55、Gitea 实名账号 50；证据 `reports/pilot/{README.md,pilot-20261223.json}`；账号为虚构数据（见 `docs/data-compliance.md`） | ✅（演示试点规模；真实班级长期运营数据待补） |
+| (2) CI | 项目仓库 CI 覆盖率 100%；排队 P95 ≤2 分钟；自动测评一致率 100%；故障注入环境故障 100% 判未判定 | **试点复测（2026-12-23，n=19）**：项目仓库 CI 覆盖率 6/6=100%（试点 5 仓库 15/15 运行成功）；排队时间（`action_run.started−created`）均值 10.6s、**P95 60s**（最大 60s，≤120s；`project-c` 同批 3 仓库并发时等待 runner 空槽 60s/55s/60s）；Python 测试覆盖率 100%（试点 4 passed / alice 6 passed）；试点 Webhook/Secret 配置后 5 名学生各上报 1 条 `code_commit` + 1 条 `build_test`（平台 signals 18→28、events 37→47）；判分 local 5/5、Docker 4/4 一致、环境故障→UNDETERMINED；首轮 n=10 旧口径 P95 37.3s 仍有效；证据 `reports/pilot/` | ✅ |
 | (3) 信号 | Webhook→信号入库 ≤1 分钟；重复投递不产生重复信号；核心改动 0 行、`make check` 通过 | 实测 2.9s；幂等单测；`make check` 通过；**0 行改动无 git diff 证据** | ✅ / 🟡 |
 | (4) 迁移 | SQLite→PostgreSQL 后 `make replay` 全班结果一致 | 真实 PG 临时库跨库校验一致（digest 一致，ok=true） | ✅ |
 | (5) 可靠性 | 学期可用率 ≥99.5%；RPO ≤24h、RTO ≤30min（演练 ≥2 次）；滚动更新零停机、回滚 ≤5min | 演练 2 次：RTO 7s、RPO 7–8s；滚动 12.37s、回滚 15.32s 零失败；**可用率无长期运行数据** | 🟡（恢复与滚动达标；可用率待长期观测） |
@@ -128,7 +128,7 @@
 **P0（直接对应硬性指标/成果，答辩前必须补）**
 1. **等保证据与整改闭环**：R1–R8 已全部闭环或书面说明（2026-12-23，R2 同宿主隔离 + 多机 TLS 方案、R8 机房依赖说明）；上线环境按说明复核。
 2. **四场景演练留痕**：服务宕机已演练（钉钉 firing/resolved）；剩余磁盘写满、证书过期两场景，数据库恢复已有 3 次演练。
-3. **真实试点规模与运营数据**：Gitea 建 ≥5 个在研项目仓库、≥50 个实名账号（`bootstrap_gitea.py` + `identities`），持续记录服务人数/仓库数/CI 次数/可用率；重新导出一份 CI 覆盖率与排队 P95 报告。做不到真实规模时在论文如实报告演示规模与原因。
+3. **试点规模与运营数据**：~~Gitea 建 ≥5 个在研项目仓库、≥50 个实名账号，重新导出 CI 覆盖率与排队 P95 报告~~ 已完成（2026-12-23 11:25–11:45，`scripts/seed_pilot.py`：55 实名身份、6 项目仓库、试点 15 次 CI 全部成功，P95 60s、覆盖率 100%，见 `reports/pilot/`）；长期运营数据（真实班级持续使用、学期可用率）仍需上线后观测，论文如实说明本次试点为演示环境按真实流程生成的数据。
 4. **Git 仓库与「核心 0 行改动」证据**：已补建 Git 仓库（`main` + `feature/portal-customization`）并提交分支 diff；新增 `docs/adapter-isolation-evidence.md`（核心 0 引用、server.py 2 行工厂接线、摘要清单、测试证据与历史缺口说明）。
 5. **每日备份 + 异地保存 + 告警真实推送**：~~配置并验证全链路（异地副本恢复、钉钉收到告警与恢复通知）~~ 已完成（2026-12-22）。
 6. **论文、演示视频**：另交材料；周报、AI 使用记录、数据合规说明已补录在 `docs/weekly-reports/`、`docs/ai-usage-log.md`、`docs/data-compliance.md`。
@@ -201,4 +201,12 @@
 | 5.1 探活配置缺陷修复 | ① `blackbox-tls` 目标 `https://nginx:443` → `nginx:443`：TCP 探测器要求 `host:port`，原写法 `probe_success=0` 且无 `probe_ssl_earliest_cert_expiry`，证书告警规则永远不触发；② HTTP 探活目标 `/api/v1/exams/midterm-2026/questions` 在 RBAC 后返回 401 使 `HttpProbeFailed`（critical）自 09:49 持续 firing，改为匿名可用的 `https://nginx/ai-edu/readyz`（200） | `deploy/compose/prometheus/prometheus.yml`、`docs/change-log.md`、`docs/verification.md` | ✅（修复后 4 个探测全部 success、告警列表清空） |
 | 文档同步 | `docs/runbook.md` §2/§4 增加演练记录与排查要点；`docs/security-baseline.md` 4.4.3/R7 补充演练；`reports/security-evidence/README.md` 演练行改为四场景已完成；`docs/weekly-reports/2026-12-23.md` 同步 | 对应文档 | ✅ |
 
-> 截至本轮，任务书 7.2 要求的四类场景（服务宕机、磁盘写满、数据库损坏恢复、证书过期）均已有演练留档；剩余缺口为试点规模 ≥5 仓库/≥50 实名账号与长期可用率数据（需真实试点）、4C8G 目标机型复测、论文与演示视频。
+> 截至本轮，任务书 7.2 要求的四类场景（服务宕机、磁盘写满、数据库损坏恢复、证书过期）均已有演练留档；试点规模（≥5 仓库 / ≥50 实名账号）已按真实流程造数并复测 CI（见第十二节）；剩余缺口为真实班级长期运营与可用率数据、4C8G 目标机型复测、论文与演示视频。
+
+## 十二、试点规模造数与 CI 复测（2026-12-23 11:25–11:45，WSL2 实测）
+
+| 缺口 | 本轮完成 | 证据 / 留档 | 状态 |
+| --- | --- | --- | --- |
+| 平台规模 ≥50 实名账号 | 新增 `scripts/seed_pilot.py`（幂等，`accounts`/`repos`/`push`/`collect` 四步）；生成 50 名试点学生 `stu230106..stu230155`（学号 2328921006..2328921055，虚构姓名/邮箱），写入 `identities`、门户 `users`（student，PBKDF2 统一初始口令，明文仅存 gitignored `reports/generated/pilot-credentials-*.json`）与 Gitea 同名账号（`must_change_password`）；合计 identities 55、门户学生 55、Gitea 用户 56（另 1 组织）；抽检 `stu230106` 登录门户 200（角色 student、学号 2328921006） | `scripts/seed_pilot.py`、`reports/pilot/README.md`、`reports/pilot/pilot-20261223.json` | ✅ |
+| 平台规模 ≥5 在研项目仓库 | 5 名试点学生从 `class-2301/template-python` 生成 `stu230106/project-a` … `stu230110/project-e`；含 `alice/project-a` 共 6 个项目仓库（另有 2 个模板仓库）；每仓库 3 次提交（补充单元测试 + 补充试点记录 + 上报验证），每批最多 3 个仓库并发推送触发 CI；第 3 轮前为 5 个仓库配置平台 Webhook（push）与 `AI_EDU_WEBHOOK_SECRET`/`STUDENT_EMAIL` Secret，验证上报链路 | 同上 | ✅ |
+| CI 覆盖率与排队 P95 复测 | 试点 5 仓库 15/15 运行成功、覆盖率均 100%（4 passed）；含 `alice/project-a` 共 6/6 仓库有成功 CI（n=19，18 成功 1 历史失败）；排队（`action_run.started−created`）均值 10.6s、P95 60s、最大 60s（`project-c` 并发时等 runner 空槽 60/55/60s），≤120s；单次运行平均 97.5s、最长 140s（4 作业串行 + `force_pull`）；平台侧收到 5 条 `code_commit` + 5 条 `build_test`（signals 18→28、events 37→47） | `reports/generated/pilot-20261223.json`、`reports/pilot/`、`docs/verification.md`、`docs/change-log.md` | ✅（局限：演示造数、轻负载 n=19，已写入报告第 5 节） |

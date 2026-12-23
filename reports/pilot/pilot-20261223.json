@@ -1,0 +1,543 @@
+{
+  "generated_at": "2026-12-23 11:44:05+08:00",
+  "source": "Gitea action_run 表（created/started/stopped/status）+ Actions 作业日志（pytest-cov 覆盖率）",
+  "definitions": {
+    "queue_seconds": "action_run.started - created（Gitea 建 run 到 runner 开始执行）",
+    "p95": "nearest-rank：升序第 ceil(0.95*n) 个样本",
+    "ci_coverage": "至少 1 次 CI 成功运行的项目仓库数 / 项目仓库总数"
+  },
+  "scope": {
+    "pilot_accounts_new": 50,
+    "pilot_accounts_range": "stu230106..stu230155",
+    "student_no_range": "2328921006..2328921055",
+    "pilot_repos": [
+      "stu230106/project-a",
+      "stu230107/project-b",
+      "stu230108/project-c",
+      "stu230109/project-d",
+      "stu230110/project-e"
+    ],
+    "extra_repos": [
+      "alice/project-a"
+    ],
+    "identities": 55,
+    "portal_students_total": 55,
+    "gitea_users": 57,
+    "gitea_repos": 8
+  },
+  "run_records": [
+    {
+      "repo": "stu230106/project-a",
+      "index": 1,
+      "commit": "baef1045bf",
+      "title": "test: 补充负数相加单元测试",
+      "status": "success"
+    },
+    {
+      "repo": "stu230106/project-a",
+      "index": 2,
+      "commit": "2af0714c1f",
+      "title": "docs: 补充试点记录说明",
+      "status": "success"
+    },
+    {
+      "repo": "stu230106/project-a",
+      "index": 3,
+      "commit": "70e7f95910",
+      "title": "docs: 验证 CI 结果上报平台",
+      "status": "success"
+    },
+    {
+      "repo": "stu230107/project-b",
+      "index": 1,
+      "commit": "168cc87a87",
+      "title": "test: 补充负数相加单元测试",
+      "status": "success"
+    },
+    {
+      "repo": "stu230107/project-b",
+      "index": 2,
+      "commit": "530f984032",
+      "title": "docs: 补充试点记录说明",
+      "status": "success"
+    },
+    {
+      "repo": "stu230107/project-b",
+      "index": 3,
+      "commit": "4ae54a395f",
+      "title": "docs: 验证 CI 结果上报平台",
+      "status": "success"
+    },
+    {
+      "repo": "stu230108/project-c",
+      "index": 1,
+      "commit": "a7c9cc2a69",
+      "title": "test: 补充负数相加单元测试",
+      "status": "success"
+    },
+    {
+      "repo": "stu230108/project-c",
+      "index": 2,
+      "commit": "ea3222d24e",
+      "title": "docs: 补充试点记录说明",
+      "status": "success"
+    },
+    {
+      "repo": "stu230108/project-c",
+      "index": 3,
+      "commit": "263f75a1d4",
+      "title": "docs: 验证 CI 结果上报平台",
+      "status": "success"
+    },
+    {
+      "repo": "stu230109/project-d",
+      "index": 1,
+      "commit": "4fdb35ea89",
+      "title": "test: 补充负数相加单元测试",
+      "status": "success"
+    },
+    {
+      "repo": "stu230109/project-d",
+      "index": 2,
+      "commit": "2d53983ecf",
+      "title": "docs: 补充试点记录说明",
+      "status": "success"
+    },
+    {
+      "repo": "stu230109/project-d",
+      "index": 3,
+      "commit": "7b3aa9cff4",
+      "title": "docs: 验证 CI 结果上报平台",
+      "status": "success"
+    },
+    {
+      "repo": "stu230110/project-e",
+      "index": 1,
+      "commit": "e290256274",
+      "title": "test: 补充负数相加单元测试",
+      "status": "success"
+    },
+    {
+      "repo": "stu230110/project-e",
+      "index": 2,
+      "commit": "2bbfd545ad",
+      "title": "docs: 补充试点记录说明",
+      "status": "success"
+    },
+    {
+      "repo": "stu230110/project-e",
+      "index": 3,
+      "commit": "3ad3ac8518",
+      "title": "docs: 验证 CI 结果上报平台",
+      "status": "success"
+    },
+    {
+      "repo": "alice/project-a",
+      "index": 1,
+      "commit": "829501ab49",
+      "title": "ci: use aliyun pypi mirror",
+      "status": "failure"
+    },
+    {
+      "repo": "alice/project-a",
+      "index": 2,
+      "commit": "22cc8cd0e6",
+      "title": "feat: 增加乘法与幂运算及单元测试",
+      "status": "success"
+    },
+    {
+      "repo": "alice/project-a",
+      "index": 3,
+      "commit": "4fd380926b",
+      "title": "docs: 补充乘法与幂函数说明",
+      "status": "success"
+    },
+    {
+      "repo": "alice/project-a",
+      "index": 4,
+      "commit": "af3bf81b01",
+      "title": "docs: 演示提交",
+      "status": "success"
+    }
+  ],
+  "summary": {
+    "project_repos": 6,
+    "project_repos_ci_success": 6,
+    "ci_coverage_percent": 100.0,
+    "runs_total": 19,
+    "runs_success": 18,
+    "runs_pilot_total": 15,
+    "runs_pilot_success": 15,
+    "run_duration_avg_seconds": 97.5,
+    "run_duration_max_seconds": 140,
+    "queue_samples": 19,
+    "queue_avg_seconds": 10.6,
+    "queue_p95_seconds": 60,
+    "queue_max_seconds": 60,
+    "queue_pilot_samples": 15,
+    "queue_pilot_p95_seconds": 60,
+    "queue_pilot_max_seconds": 60,
+    "target_queue_p95_le_120s": true,
+    "coverage_latest_min_percent": 100.0,
+    "coverage_latest_max_percent": 100.0
+  },
+  "repos": [
+    {
+      "full_name": "stu230106/project-a",
+      "pilot": true,
+      "runs_total": 3,
+      "runs_success": 3,
+      "ci_success": true,
+      "latest_coverage_percent": 100.0,
+      "latest_tests_passed": 4,
+      "coverage_min_percent": 100.0,
+      "runs": [
+        {
+          "repo": "stu230106/project-a",
+          "index": 1,
+          "db_id": 43,
+          "title": "test: 补充负数相加单元测试",
+          "event": "push",
+          "commit": "baef1045bf",
+          "status": "success",
+          "created": "2026-12-23 11:26:44",
+          "started": "2026-12-23 11:26:45",
+          "queue_seconds": 1,
+          "duration_seconds": 137,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230106/project-a",
+          "index": 2,
+          "db_id": 48,
+          "title": "docs: 补充试点记录说明",
+          "event": "push",
+          "commit": "2af0714c1f",
+          "status": "success",
+          "created": "2026-12-23 11:31:35",
+          "started": "2026-12-23 11:31:35",
+          "queue_seconds": 0,
+          "duration_seconds": 123,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230106/project-a",
+          "index": 3,
+          "db_id": 53,
+          "title": "docs: 验证 CI 结果上报平台",
+          "event": "push",
+          "commit": "70e7f95910",
+          "status": "success",
+          "created": "2026-12-23 11:39:29",
+          "started": "2026-12-23 11:39:30",
+          "queue_seconds": 1,
+          "duration_seconds": 127,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        }
+      ]
+    },
+    {
+      "full_name": "stu230107/project-b",
+      "pilot": true,
+      "runs_total": 3,
+      "runs_success": 3,
+      "ci_success": true,
+      "latest_coverage_percent": 100.0,
+      "latest_tests_passed": 4,
+      "coverage_min_percent": 100.0,
+      "runs": [
+        {
+          "repo": "stu230107/project-b",
+          "index": 1,
+          "db_id": 44,
+          "title": "test: 补充负数相加单元测试",
+          "event": "push",
+          "commit": "168cc87a87",
+          "status": "success",
+          "created": "2026-12-23 11:26:44",
+          "started": "2026-12-23 11:26:47",
+          "queue_seconds": 3,
+          "duration_seconds": 140,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230107/project-b",
+          "index": 2,
+          "db_id": 49,
+          "title": "docs: 补充试点记录说明",
+          "event": "push",
+          "commit": "530f984032",
+          "status": "success",
+          "created": "2026-12-23 11:31:35",
+          "started": "2026-12-23 11:31:37",
+          "queue_seconds": 2,
+          "duration_seconds": 133,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230107/project-b",
+          "index": 3,
+          "db_id": 54,
+          "title": "docs: 验证 CI 结果上报平台",
+          "event": "push",
+          "commit": "4ae54a395f",
+          "status": "success",
+          "created": "2026-12-23 11:39:29",
+          "started": "2026-12-23 11:39:32",
+          "queue_seconds": 3,
+          "duration_seconds": 138,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        }
+      ]
+    },
+    {
+      "full_name": "stu230108/project-c",
+      "pilot": true,
+      "runs_total": 3,
+      "runs_success": 3,
+      "ci_success": true,
+      "latest_coverage_percent": 100.0,
+      "latest_tests_passed": 4,
+      "coverage_min_percent": 100.0,
+      "runs": [
+        {
+          "repo": "stu230108/project-c",
+          "index": 1,
+          "db_id": 45,
+          "title": "test: 补充负数相加单元测试",
+          "event": "push",
+          "commit": "a7c9cc2a69",
+          "status": "success",
+          "created": "2026-12-23 11:26:45",
+          "started": "2026-12-23 11:27:45",
+          "queue_seconds": 60,
+          "duration_seconds": 106,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230108/project-c",
+          "index": 2,
+          "db_id": 50,
+          "title": "docs: 补充试点记录说明",
+          "event": "push",
+          "commit": "ea3222d24e",
+          "status": "success",
+          "created": "2026-12-23 11:31:35",
+          "started": "2026-12-23 11:32:30",
+          "queue_seconds": 55,
+          "duration_seconds": 107,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230108/project-c",
+          "index": 3,
+          "db_id": 55,
+          "title": "docs: 验证 CI 结果上报平台",
+          "event": "push",
+          "commit": "263f75a1d4",
+          "status": "success",
+          "created": "2026-12-23 11:39:29",
+          "started": "2026-12-23 11:40:29",
+          "queue_seconds": 60,
+          "duration_seconds": 107,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        }
+      ]
+    },
+    {
+      "full_name": "stu230109/project-d",
+      "pilot": true,
+      "runs_total": 3,
+      "runs_success": 3,
+      "ci_success": true,
+      "latest_coverage_percent": 100.0,
+      "latest_tests_passed": 4,
+      "coverage_min_percent": 100.0,
+      "runs": [
+        {
+          "repo": "stu230109/project-d",
+          "index": 1,
+          "db_id": 46,
+          "title": "test: 补充负数相加单元测试",
+          "event": "push",
+          "commit": "4fdb35ea89",
+          "status": "success",
+          "created": "2026-12-23 11:29:38",
+          "started": "2026-12-23 11:29:38",
+          "queue_seconds": 0,
+          "duration_seconds": 109,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230109/project-d",
+          "index": 2,
+          "db_id": 51,
+          "title": "docs: 补充试点记录说明",
+          "event": "push",
+          "commit": "2d53983ecf",
+          "status": "success",
+          "created": "2026-12-23 11:34:24",
+          "started": "2026-12-23 11:34:26",
+          "queue_seconds": 2,
+          "duration_seconds": 114,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230109/project-d",
+          "index": 3,
+          "db_id": 56,
+          "title": "docs: 验证 CI 结果上报平台",
+          "event": "push",
+          "commit": "7b3aa9cff4",
+          "status": "success",
+          "created": "2026-12-23 11:42:22",
+          "started": "2026-12-23 11:42:24",
+          "queue_seconds": 2,
+          "duration_seconds": 85,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        }
+      ]
+    },
+    {
+      "full_name": "stu230110/project-e",
+      "pilot": true,
+      "runs_total": 3,
+      "runs_success": 3,
+      "ci_success": true,
+      "latest_coverage_percent": 100.0,
+      "latest_tests_passed": 4,
+      "coverage_min_percent": 100.0,
+      "runs": [
+        {
+          "repo": "stu230110/project-e",
+          "index": 1,
+          "db_id": 47,
+          "title": "test: 补充负数相加单元测试",
+          "event": "push",
+          "commit": "e290256274",
+          "status": "success",
+          "created": "2026-12-23 11:29:38",
+          "started": "2026-12-23 11:29:40",
+          "queue_seconds": 2,
+          "duration_seconds": 109,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230110/project-e",
+          "index": 2,
+          "db_id": 52,
+          "title": "docs: 补充试点记录说明",
+          "event": "push",
+          "commit": "2bbfd545ad",
+          "status": "success",
+          "created": "2026-12-23 11:34:24",
+          "started": "2026-12-23 11:34:28",
+          "queue_seconds": 4,
+          "duration_seconds": 114,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        },
+        {
+          "repo": "stu230110/project-e",
+          "index": 3,
+          "db_id": 57,
+          "title": "docs: 验证 CI 结果上报平台",
+          "event": "push",
+          "commit": "3ad3ac8518",
+          "status": "success",
+          "created": "2026-12-23 11:42:23",
+          "started": "2026-12-23 11:42:26",
+          "queue_seconds": 3,
+          "duration_seconds": 85,
+          "coverage_percent": 100.0,
+          "tests_passed": 4
+        }
+      ]
+    },
+    {
+      "full_name": "alice/project-a",
+      "pilot": false,
+      "runs_total": 4,
+      "runs_success": 3,
+      "ci_success": true,
+      "latest_coverage_percent": 100.0,
+      "latest_tests_passed": 6,
+      "coverage_min_percent": 100.0,
+      "runs": [
+        {
+          "repo": "alice/project-a",
+          "index": 1,
+          "db_id": 39,
+          "title": "ci: use aliyun pypi mirror",
+          "event": "push",
+          "commit": "829501ab49",
+          "status": "failure",
+          "created": "2026-12-18 00:28:53",
+          "started": "2026-12-18 00:28:55",
+          "queue_seconds": 2,
+          "duration_seconds": 9,
+          "coverage_percent": null,
+          "tests_passed": null
+        },
+        {
+          "repo": "alice/project-a",
+          "index": 2,
+          "db_id": 40,
+          "title": "feat: 增加乘法与幂运算及单元测试",
+          "event": "push",
+          "commit": "22cc8cd0e6",
+          "status": "success",
+          "created": "2026-12-18 00:29:04",
+          "started": "2026-12-18 00:29:05",
+          "queue_seconds": 1,
+          "duration_seconds": 36,
+          "coverage_percent": 100.0,
+          "tests_passed": 6
+        },
+        {
+          "repo": "alice/project-a",
+          "index": 3,
+          "db_id": 41,
+          "title": "docs: 补充乘法与幂函数说明",
+          "event": "push",
+          "commit": "4fd380926b",
+          "status": "success",
+          "created": "2026-12-18 00:40:36",
+          "started": "2026-12-18 00:40:36",
+          "queue_seconds": 0,
+          "duration_seconds": 39,
+          "coverage_percent": 100.0,
+          "tests_passed": 6
+        },
+        {
+          "repo": "alice/project-a",
+          "index": 4,
+          "db_id": 42,
+          "title": "docs: 演示提交",
+          "event": "push",
+          "commit": "af3bf81b01",
+          "status": "success",
+          "created": "2026-12-18 01:28:58",
+          "started": "2026-12-18 01:28:59",
+          "queue_seconds": 1,
+          "duration_seconds": 34,
+          "coverage_percent": 100.0,
+          "tests_passed": 6
+        }
+      ]
+    }
+  ]
+}
