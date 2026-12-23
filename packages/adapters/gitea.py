@@ -206,6 +206,15 @@ class GiteaAdapter:
                 if row:
                     SIGNALS_INSERTED.inc(event_type=row["event_type"])
 
+    def repo_available(self, full_name: str) -> bool | None:
+        """返回代码托管仓库是否存在；未配置或临时故障返回 None，由调用方兼容处理。"""
+        base_url = os.environ.get("GITEA_BASE_URL", "").strip()
+        token = os.environ.get("GITEA_TOKEN", "").strip()
+        owner, sep, repo = full_name.partition("/")
+        if not base_url or not token or not sep or not owner or not repo:
+            return None
+        return GiteaClient(base_url, token, timeout=3.0).repo_exists(owner, repo)
+
     # -- REST API 回补 ------------------------------------------------------
     def backfill(self, client: "GiteaClient", owner: str, repo: str, since: str | None = None, max_pages: int = 3) -> IngestResult:
         events: list[Event] = []
@@ -276,6 +285,16 @@ class GiteaClient:
         request = urllib.request.Request(url, headers={"Authorization": f"token {self.token}", "Accept": "application/json"})
         with urllib.request.urlopen(request, timeout=self.timeout) as response:
             return json.loads(response.read().decode("utf-8"))
+
+    def repo_exists(self, owner: str, repo: str) -> bool | None:
+        """查询仓库是否存在；404 为确定不存在，鉴权/网络/服务故障保持未知。"""
+        try:
+            self._get_json(f"/api/v1/repos/{owner}/{repo}")
+            return True
+        except urllib.error.HTTPError as exc:
+            return False if exc.code == 404 else None
+        except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return None
 
     def list_commits(self, owner: str, repo: str, since: str | None = None, max_pages: int = 3, limit: int = 50) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []

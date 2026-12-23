@@ -1,8 +1,10 @@
 """Gitea Webhook 适配器：签名校验、幂等、信号产出。"""
 
+import urllib.error
+
 from conftest import WEBHOOK_SECRET, commit, post_webhook, push_payload, workflow_run_payload
 
-from packages.adapters.gitea import GiteaAdapter
+from packages.adapters.gitea import GiteaAdapter, GiteaClient
 from packages.ai_edu.signals import materialize
 
 
@@ -51,3 +53,22 @@ def test_branch_delete_push_ignored(db):
     payload = push_payload([], after="0000000000000000000000000000000000000000")
     code, body = post_webhook(adapter, "push", payload, delivery="del-zero")
     assert code == 202 and body["status"] == "ignored"
+
+
+def test_gitea_repo_availability_distinguishes_missing_from_outage(monkeypatch):
+    client = GiteaClient("http://gitea.invalid", "test-token")
+
+    monkeypatch.setattr(client, "_get_json", lambda path, params=None: {"id": 1, "full_name": "class/project"})
+    assert client.repo_exists("class", "project") is True
+
+    def missing(path, params=None):
+        raise urllib.error.HTTPError("http://gitea.invalid", 404, "not found", {}, None)
+
+    monkeypatch.setattr(client, "_get_json", missing)
+    assert client.repo_exists("class", "missing") is False
+
+    def outage(path, params=None):
+        raise urllib.error.URLError("temporary outage")
+
+    monkeypatch.setattr(client, "_get_json", outage)
+    assert client.repo_exists("class", "project") is None

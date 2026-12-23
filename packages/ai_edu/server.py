@@ -18,6 +18,7 @@
   GET  /api/v1/events             查询只追加事件流（学生仅本人）
   GET  /api/v1/repos              仓库学习活动汇总（学生仅参与仓库）
   GET  /api/v1/repos/<owner>/<name>  仓库下钻详情
+  GET  /api/v1/repo-open/<owner>/<name> 校验仓库存在后跳转代码托管
   GET  /api/v1/accounts           账号列表（学生仅本人）
   GET  /api/v1/accounts/<account> 账号下钻详情
   GET  /api/v1/assessments        查询测评记录列表（学生仅本人）
@@ -35,6 +36,7 @@
 
 from __future__ import annotations
 
+import html
 import json
 import re
 import sys
@@ -42,7 +44,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from .auth import (
     AUDIT_ACTION_LABELS,
@@ -138,6 +140,7 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/events$"), "/api/v1/events", "events"),
     ("GET", re.compile(r"^/api/v1/repos$"), "/api/v1/repos", "repos"),
     ("GET", re.compile(r"^/api/v1/repos/(?P<owner>[A-Za-z0-9._\-]+)/(?P<name>[A-Za-z0-9._\-]+)$"), "/api/v1/repos/{owner}/{name}", "repo_detail"),
+    ("GET", re.compile(r"^/api/v1/repo-open/(?P<owner>[A-Za-z0-9._\-]+)/(?P<name>[A-Za-z0-9._\-]+)$"), "/api/v1/repo-open/{owner}/{name}", "repo_open"),
     ("GET", re.compile(r"^/api/v1/accounts$"), "/api/v1/accounts", "accounts"),
     ("GET", re.compile(r"^/api/v1/accounts/(?P<account>[A-Za-z0-9._\-]+)$"), "/api/v1/accounts/{account}", "account_detail"),
     ("GET", re.compile(r"^/api/v1/assessments$"), "/api/v1/assessments", "assessments"),
@@ -194,6 +197,7 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "events": ("events.read",),
     "repos": ("repos.read",),
     "repo_detail": ("repos.read",),
+    "repo_open": ("repos.read",),
     "accounts": ("accounts.read.self", "accounts.read.all"),
     "account_detail": ("accounts.read.self", "accounts.read.all"),
     "assessments": ("assessments.read",),
@@ -513,6 +517,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/v1/events",
                     "/api/v1/repos",
                     "/api/v1/repos/{owner}/{name}",
+                    "/api/v1/repo-open/{owner}/{name}",
                     "/api/v1/accounts",
                     "/api/v1/accounts/{account}",
                     "/api/v1/assessments",
@@ -703,6 +708,39 @@ class Handler(BaseHTTPRequestHandler):
     def handle_repo_detail(self, owner: str, name: str, query) -> int:
         self._json(200, get_repo_detail(self.db, f"{owner}/{name}", account=self._scoped_account(None)))
         return 200
+
+    def handle_repo_open(self, owner: str, name: str, query) -> int:
+        """经门户校验后再打开代码托管，避免历史数据中的已删除仓库跳到裸 404。"""
+        full_name = f"{owner}/{name}"
+        visible = list_repos(self.db, account=self._scoped_account(None))
+        if not any(item.get("repo") == full_name for item in visible):
+            raise NotFound(f"repo {full_name} not found")
+
+        suffix = (query.get("path") or [""])[0]
+        if suffix == "/commit/":
+            suffix = ""
+        if suffix and not re.fullmatch(r"/(?:actions|commit/[0-9a-fA-F]{7,64})", suffix):
+            raise BadRequest("仓库跳转路径不受支持")
+
+        availability = self._adapter().repo_available(full_name)
+        if availability is False:
+            safe_name = html.escape(full_name)
+            detail_url = f"/portal/#/repo/{quote(owner, safe='')}/{quote(name, safe='')}"
+            body = f"""<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>仓库已不在代码托管平台</title>
+<style>body{{font-family:system-ui,sans-serif;background:#f3f6fb;color:#162033;margin:0}}.box{{max-width:620px;margin:10vh auto;background:#fff;border:1px solid #dce4f0;border-radius:16px;padding:32px;box-shadow:0 12px 36px rgba(22,32,51,.08)}}h1{{font-size:22px;margin:0 0 12px}}p{{line-height:1.75;color:#536078}}code{{background:#f3f6fb;padding:2px 6px;border-radius:5px}}.actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}}a{{display:inline-block;padding:10px 16px;border-radius:9px;text-decoration:none;background:#2563eb;color:#fff}}a.secondary{{background:#eef3fb;color:#1d4ed8}}</style>
+</head><body><main class="box"><h1>该仓库已不在代码托管平台</h1>
+<p><code>{safe_name}</code> 仍保留门户中的历史学习记录，但代码托管平台中已不存在，可能已被删除或改名。</p>
+<p>你可以返回门户查看历史提交、自动检查与测评记录，或联系教师确认仓库的新名称。</p>
+<div class="actions"><a href="{html.escape(detail_url, quote=True)}">查看门户仓库详情</a><a class="secondary" href="/portal/#/repos">返回代码与作业</a></div>
+</main></body></html>"""
+            self._send(404, body.encode("utf-8"), STATIC_MIME[".html"])
+            return 404
+
+        target = "/" + quote(owner, safe="") + "/" + quote(name, safe="") + suffix
+        self._redirect(target)
+        return 302
 
     def handle_accounts(self, query) -> int:
         rows = list_accounts(self.db, account=self._scoped_account(None))

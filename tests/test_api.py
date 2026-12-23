@@ -571,6 +571,43 @@ def test_drilldown_filters_and_detail_endpoints(live):
     assert code == 404
 
 
+def test_repo_open_validates_hosted_repo_and_handles_deleted_history(live, monkeypatch):
+    base, db = live["base"], live["db"]
+    admin = live["sessions"]["admin"]["headers"]
+    alice = live["sessions"]["alice"]["headers"]
+    assert _deliver(base, "push", push_payload([commit("open1", "alice@stu.edu.cn")], repo="class-2301/project-a"), "d-open-a") == 202
+    materialize(db)
+
+    # 托管仓库存在：只允许跳往固定仓库路径和受支持的子页面。
+    monkeypatch.setattr(GiteaAdapter, "repo_available", lambda self, repo: repo == "class-2301/project-a")
+    code, _, headers = _request_noredirect(base + "/api/v1/repo-open/class-2301/project-a", headers=alice)
+    assert code == 302 and headers["Location"] == "/class-2301/project-a"
+    code, _, headers = _request_noredirect(
+        base + "/api/v1/repo-open/class-2301/project-a?path=%2Fcommit%2Fabc1234", headers=alice
+    )
+    assert code == 302 and headers["Location"] == "/class-2301/project-a/commit/abc1234"
+
+    # 门户有历史记录但代码托管已删除：返回可读说明，不把用户丢到裸 404。
+    monkeypatch.setattr(GiteaAdapter, "repo_available", lambda self, repo: False)
+    code, text, _ = _request_noredirect(base + "/api/v1/repo-open/class-2301/project-a", headers=alice)
+    assert code == 404
+    assert "该仓库已不在代码托管平台" in text
+    assert "/portal/#/repo/class-2301/project-a" in text
+
+    # 校验服务未知时保留原直达能力；非门户范围和危险跳转路径仍拒绝。
+    monkeypatch.setattr(GiteaAdapter, "repo_available", lambda self, repo: None)
+    code, _, headers = _request_noredirect(base + "/api/v1/repo-open/class-2301/project-a", headers=admin)
+    assert code == 302 and headers["Location"] == "/class-2301/project-a"
+    code, _ = _request(base + "/api/v1/repo-open/class-2301/not-in-portal", headers=admin)
+    assert code == 404
+    code, _ = _request(
+        base + "/api/v1/repo-open/class-2301/project-a?path=https%3A%2F%2Fevil.example", headers=admin
+    )
+    assert code == 400
+    code, _ = _request(base + "/api/v1/repo-open/class-2301/project-a")
+    assert code == 401
+
+
 def test_student_scope_teacher_access_and_permission_denials(live):
     base, db = live["base"], live["db"]
     teacher = live["sessions"]["teacher"]["headers"]

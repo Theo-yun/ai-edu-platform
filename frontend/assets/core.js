@@ -287,7 +287,12 @@
     return A.state.overview;
   };
 
-  A.giteaUrl = (repo, suffix = '') => '/' + String(repo || '').split('/').map(encodeURIComponent).join('/') + suffix;
+  // 外链先经门户校验仓库是否仍存在；已删除仓库会得到说明页，而不是裸 404。
+  A.giteaUrl = (repo, suffix = '') => {
+    const encoded = String(repo || '').split('/').map(encodeURIComponent).join('/');
+    const url = `/api/v1/repo-open/${encoded}`;
+    return suffix ? `${url}?path=${encodeURIComponent(String(suffix))}` : url;
+  };
 
   // ---------- 考试草稿隔离 ----------
   A.examDraftKey = (examId, user = A.state.user || {}) => {

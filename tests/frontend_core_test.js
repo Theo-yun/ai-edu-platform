@@ -41,6 +41,16 @@ assert.equal(A.csvCell('@formula'), "'@formula");
 assert.equal(A.csvCell('a,b'), '"a,b"');
 assert.equal(A.csvCell('a"b'), '"a""b"');
 
+assert.equal(A.giteaUrl('class-2301/project-a'), '/api/v1/repo-open/class-2301/project-a');
+assert.equal(
+  A.giteaUrl('class-2301/project-a', '/commit/abc1234'),
+  '/api/v1/repo-open/class-2301/project-a?path=%2Fcommit%2Fabc1234',
+);
+assert.equal(
+  A.giteaUrl('class-2301/project-a', '/actions'),
+  '/api/v1/repo-open/class-2301/project-a?path=%2Factions',
+);
+
 (async () => {
   global.fetch = async () => { throw new TypeError('fetch failed'); };
   await assert.rejects(() => A.api('/api/v1/healthz'), /无法连接服务/);
