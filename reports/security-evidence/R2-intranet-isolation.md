@@ -14,7 +14,7 @@
 - 只有 `nginx` 对外发布端口：`80/tcp`、`443/tcp`；80 强制 301 跳转 HTTPS，TLS 1.2+（`deploy/compose/nginx/ai-edu.conf`）。
 - 宿主机 `ufw` 默认拒绝入站（`default deny incoming`），仅放行 `22/80/443`（见历史证据包 `20261222T150148Z/01-firewall.txt`，采集摘要 `[OK] R1`）。
 - 数据库 `postgres` 仅绑定宿主机回环：`127.0.0.1:5432:5432`，不监听外部网卡。
-- 演示与运维组件端口已收紧为回环绑定（2026-12-23 修改，需在 WSL 执行 `docker compose up -d` 重建容器后生效）：
+- 演示与运维组件端口已收紧为回环绑定（2026-12-23 修改；同日在 WSL 执行 `docker compose -f deploy/compose/docker-compose.yml up -d --force-recreate gitea prometheus alertmanager grafana cadvisor` 重建，`ss -lntp` 复核 9093/9090/2222/3001/3000 均只监听 `127.0.0.1`）：
   - `gitea`：`127.0.0.1:3000:3000`、`127.0.0.1:${GITEA_SSH_PORT}:22`
   - `prometheus`：`127.0.0.1:9090:9090`
   - `alertmanager`：`127.0.0.1:9093:9093`

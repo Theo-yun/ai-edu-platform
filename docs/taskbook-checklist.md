@@ -49,7 +49,7 @@
 
 | # | 任务书要求 | 现状与证据 | 状态 | 缺口 / 优化 |
 | --- | --- | --- | --- | --- |
-| 5.1 | Prometheus + Grafana 监控主机、容器、接口延迟与错误率 | 主机：node-exporter；接口延迟/错误率：`ai_edu_http_request_duration_seconds` / `ai_edu_http_requests_total` + Grafana 面板；探活：blackbox（HTTP + TLS 证书有效期）；cAdvisor 服务、Prometheus `cadvisor` job、Grafana `ai-edu-containers` 面板已写入配置；运行中的 Prometheus 容器尚未加载新配置（`up{job="cadvisor"}` 无目标），需在 WSL 重建 `prometheus`/`cadvisor` 容器后验证 | 🟡 | 已补 Grafana 平台总览大盘截图 `reports/security-evidence/grafana-dashboard-20261223/`；待 WSL 执行 `docker compose up -d --force-recreate prometheus cadvisor` 后确认 targets up 并补容器面板截图 |
+| 5.1 | Prometheus + Grafana 监控主机、容器、接口延迟与错误率 | 主机：node-exporter；接口延迟/错误率：`ai_edu_http_request_duration_seconds` / `ai_edu_http_requests_total` + Grafana 面板；探活：blackbox（HTTP + TLS 证书有效期）；cAdvisor 服务（`ghcr.m.daocloud.io/google/cadvisor:v0.61.1`）、Prometheus `cadvisor` job、Grafana `ai-edu-containers` 面板已在 WSL 实测：`up{job="cadvisor"}=1`、`container_last_seen` 发现 15 个容器、Prometheus 9 个 target 全部 up | ✅ | 已归档 Grafana 平台总览 + 容器资源监控两张截图 `reports/security-evidence/grafana-dashboard-20261223/`（容器数 15、CPU 0.009 核、内存 44.0 MiB 及各容器 CPU/内存/网络/磁盘曲线） |
 | 5.2 | Loki 集中收集日志 | `loki` + `promtail`（抓 Docker 容器日志，标签 service=ai-edu/optics-vlab/gitea/nginx），Grafana logs 面板；保留期 7 天 | ✅ | — |
 | 5.3 | 告警推送到企业微信、钉钉或邮件 | Alertmanager → `alert-relay:9095`（支持 wecom / dingtalk markdown、`ALERT_WEBHOOK_URL`）；Prometheus 告警规则覆盖服务宕机、5xx、P95、Webhook 验签失败、磁盘、备份过期、证书将过期、容器异常。**WSL 实测已接通钉钉自定义群机器人**（`.env`：`ALERT_MODE=dingtalk` + Webhook 地址，不入库）：停 `optics-vlab` 后收到 `AI_EDU 告警 [firing] 共 1 条`（`ServiceDown`、critical、`optics-vlab:8090`），恢复后收到 `[resolved]`，截图归档 `reports/security-evidence/drill-service-down-20261222/` | ✅ | 可选：学校若开放企业微信自定义机器人可切换 `ALERT_MODE=wecom`；后续可加邮件通道 |
 | 5.4 | 数据库每日自动备份并异地保存一份 | `deploy/backup/backup.sh`：`pg_dump -Fc` + sha256 + `pg_restore --list` + 清理 + `rclone` 异地 + textfile 指标；`restore.sh`、`drill.sh`；**WSL 已安装 systemd `ai-edu-backup.service` + `ai-edu-backup.timer`（每日 02:15、Persistent）**，首次手动运行 `status=0/SUCCESS` 生成 `/var/backups/ai-edu/ai_edu_20261222T150433Z.dump`（1.2M）+ `.sha256`；`/etc/default/ai-edu-backup` 配置 `BACKUP_RCLONE_REMOTE=ai-edu-onedrive:.../OneDrive/ai-edu-offsite`，异地副本同文件已同步，`systemctl list-timers` 显示下次触发 | ✅ | 已用 `systemctl start` 手动验证；次日 02:15 自动触发后可再 `journalctl -u ai-edu-backup.service` 复核一次 |
@@ -77,7 +77,7 @@
 | 成果 | 现状 | 状态 |
 | --- | --- | --- |
 | ① 基础设施代码仓库（Helm/k8s 清单、CI 模板、监控面板配置，敏感信息抽离） | 本目录即交付物：`deploy/helm`、`deploy/k3s`、`ci_templates`、`deploy/compose/grafana/dashboards`、`deploy/compose/prometheus`；凭据均占位/Secret | ✅（但**无 git 仓库**，还不是真正「仓库」形态，见基本要求 2） |
-| ② Grafana 监控大盘与告警演练记录 | 大盘 JSON 有（`ai-edu-overview.json`、`ai-edu-containers.json`），数据源自动配置；**告警演练记录已有**（钉钉 firing/resolved 截图 + 时间线 `reports/security-evidence/drill-service-down-20261222/`）；已归档 Grafana 平台总览大盘截图 `reports/security-evidence/grafana-dashboard-20261223/`（服务可用率 99.87%、HTTP/请求延迟/主机/Loki 日志；容器资源大盘待 cAdvisor 生效后补图） | ✅（总览大盘）/ 🟡（容器面板） |
+| ② Grafana 监控大盘与告警演练记录 | 大盘 JSON 有（`ai-edu-overview.json`、`ai-edu-containers.json`），数据源自动配置；**告警演练记录已有**（钉钉 firing/resolved 截图 + 时间线 `reports/security-evidence/drill-service-down-20261222/`）；已归档 Grafana 平台总览与容器资源监控两张大盘截图 `reports/security-evidence/grafana-dashboard-20261223/`（总览：服务可用率 99.87%、HTTP/请求延迟/主机/Loki 日志；容器：15 个容器数量/CPU/内存/网络/磁盘） | ✅ |
 | ③ 恢复演练报告（RTO、RPO 实测值） | `reports/generated/restore-drill-report-20261218.md` + `docs/backup-restore-drill.md` | ✅ |
 | ④ 压测报告 | `reports/generated/loadtest-report-20261218.md` + `docs/capacity-plan.md` §5 | ✅ |
 | ⑤ Runbook | `docs/runbook.md` | ✅ |
@@ -152,7 +152,7 @@
 
 | 缺口 | 本轮改动 | 当前状态 | 仍需在 WSL/线上完成 |
 | --- | --- | --- | --- |
-| 5.1 容器维度监控（原 P1-8） | Compose 新增 `cadvisor` 服务（仅 backend 网络；镜像默认走 `gcr.m.daocloud.io` 镜像源，可用 `CADVISOR_IMAGE` 覆盖），Prometheus 新增 `cadvisor` job，新增 Grafana 面板 `deploy/compose/grafana/dashboards/ai-edu-containers.json`（各容器 CPU/内存/网络/磁盘 + 4 个统计卡），告警规则 `ContainerMemoryHigh` / `ContainerDown` | 配置已落库、YAML/JSON 解析通过；`demo_check.sh` 已纳入 cadvisor | `docker compose up -d cadvisor` 确认抓取 targets up，截图面板并归档 |
+| 5.1 容器维度监控（原 P1-8） | Compose 新增 `cadvisor` 服务（仅 backend 网络，不发布端口；镜像默认走 `ghcr.m.daocloud.io/google/cadvisor:v0.61.1`，可用 `CADVISOR_IMAGE` 覆盖；`privileged` + `/sys/fs/cgroup:ro`），Prometheus 新增 `cadvisor` job，新增 Grafana 面板 `deploy/compose/grafana/dashboards/ai-edu-containers.json`（各容器 CPU/内存/网络/磁盘 + 4 个统计卡），告警规则 `ContainerMemoryHigh` / `ContainerDown` | WSL 实测 `up{job="cadvisor"}=1`、发现 15 个容器；`docker compose up -d --force-recreate` 后 targets 全部 up（旧版 v0.49.1 因 Docker API <1.44 需升级） | ✅ 截图已归档 `reports/security-evidence/grafana-dashboard-20261223/grafana-ai-edu-containers-20261223.png` |
 | 7.1 k3s 缺 optics-vlab（原 P1-7） | 新增 `deploy/k3s/manifests/optics-vlab.yaml`（Deployment+Service，restricted 合规模板），纳入 kustomization | 清单已补，WSL 实测 Pod `1/1 Running`、`/healthz` 200 | 归档截图 |
 | 6.1 等保 R7 NetworkPolicy | 新增 `deploy/k3s/manifests/networkpolicy.yaml`（default-deny-ingress + 命名空间内互访 + kube-system Ingress） | 清单已补；WSL 证据采集摘要 `[OK] R7`（3 条 NetworkPolicy 存在） | 归档 `kubectl get networkpolicy` 截图 |
 | 6.1 等保 R6 审计只追加 | `packages/ai_edu/db.py` 增加 SQLite/PostgreSQL 审计表 UPDATE/DELETE/TRUNCATE 触发器；新增单测 | 本机 `pytest` 35 passed、ruff 通过；WSL 证据采集摘要 `[OK] R6`（PostgreSQL 触发器存在） | 已闭环 |
@@ -175,16 +175,16 @@
 | R4 复扫与固定 digest | 复扫 `python:3.12-slim` 并重建 `ai-edu` 镜像（新基础镜像 digest `sha256:d34834…e7eb70c14`），trivy 复扫：HIGH **64→53**、CRITICAL **0**、去重 CVE 21→16，消除 5 个 `fixed` 项（openssl/libssl 2 项、libzstd1、glibc、shadow），剩余 16 个全部 `affected/fix_deferred`；三个 Dockerfile 的 `FROM` 固定为该 digest 并注明升级步骤 | `reports/security-evidence/r4-trivy/R4-trivy-ai-edu-platform-20261223-after-base-update.txt`、`r4-trivy/README.md`、`deploy/Dockerfile.{ai-edu,optics-vlab,alert-relay}` | ✅ |
 | 证据采集收尾 | 修复镜像摘要 WARN 误报（过滤命令行回显 `#/$` 行、优先 `docker compose config --images`）；cAdvisor 镜像改走 DaoCloud 镜像源；修复 `sudo -n ufw` 缓存过期导致 R1 误报（改为同时读 `/etc/ufw/ufw.conf` + `systemctl` 状态判定）；R5 在检出 timer + rclone remote 时自动判 `[OK]` | 最新摘要 R1/R5/R6/R7/告警均为 `[OK]`，仅镜像 digest 为 `[INFO]` | ✅ |
 
-> 截至本轮，等保台账 R1–R8 已全部闭环或书面说明；任务书层面剩余：试点规模 ≥5 仓库/≥50 实名账号与长期运营数据、Git 仓库初始化与「核心 0 行改动」diff 证据、磁盘写满/证书过期两场景演练、cAdvisor 容器监控运行验证、论文/视频等材料。
+> 截至本轮，等保台账 R1–R8 已全部闭环或书面说明；任务书层面剩余：试点规模 ≥5 仓库/≥50 实名账号与长期运营数据、磁盘写满/证书过期两场景演练、论文/视频等材料（Git 仓库与核心 0 行证据、cAdvisor 容器监控验证已补）。
 
 ## 十、第四轮补齐记录（2026-12-23 上午）
 
 | 缺口 | 本轮完成 | 证据 / 留档 | 状态 |
 | --- | --- | --- | --- |
-| 6.1 等保 R2 内网隔离 | Compose 将 Gitea 3000/SSH、Prometheus 9090、Alertmanager 9093、Grafana 3001 收紧为 `127.0.0.1` 回环绑定（Postgres 原已仅回环）；撰写同宿主隔离说明，含 Docker bridge 隔离、ufw、NetworkPolicy 与多机部署内网 TLS 方案 | `reports/security-evidence/R2-intranet-isolation.md`、`deploy/compose/docker-compose.yml`、`docs/security-baseline.md` 2.3/R2 | ✅（需 WSL 重建容器后 `ss -lntp` 复核） |
+| 6.1 等保 R2 内网隔离 | Compose 将 Gitea 3000/SSH、Prometheus 9090、Alertmanager 9093、Grafana 3001 收紧为 `127.0.0.1` 回环绑定（Postgres 原已仅回环）；撰写同宿主隔离说明，含 Docker bridge 隔离、ufw、NetworkPolicy 与多机部署内网 TLS 方案 | `reports/security-evidence/R2-intranet-isolation.md`、`deploy/compose/docker-compose.yml`、`docs/security-baseline.md` 2.3/R2 | ✅（2026-12-23 10:0x 已重建并经 `ss -lntp` 复核：9093/9090/2222/3001/3000 均仅 `127.0.0.1`） |
 | 6.1 等保 R8 可信计算 | 提交书面说明：WSL2 无 vTPM/可信根，暂不符合；列明镜像 digest、trivy、最小权限、restricted、审计等补偿措施，以及机房 Secure Boot/vTPM 整改要求与风险接受理由 | `reports/security-evidence/R8-trust-computing.md`、`docs/security-baseline.md` 4.6.1/R8 | ✅（已说明） |
-| 成果② Grafana 大盘截图 | 管理员登录 Grafana，截取「AI_EDU 平台总览」近 7 天大盘（服务可用率 99.87%、HTTP 请求速率与 5xx、接口延迟 P50/P95/P99、主机 CPU/内存/磁盘、Loki 容器日志） | `reports/security-evidence/grafana-dashboard-20261223/` | ✅（容器大盘待 cAdvisor 生效后补图） |
-| 5.1 cAdvisor 核验 | 查询运行中 Prometheus：targets 无 `cadvisor`，运行配置未含 `cadvisor` job（容器挂载旧配置文件）；执行 `/-/reload` 仍无效 | `docs/verification.md` 待办；需 WSL `docker compose up -d --force-recreate prometheus cadvisor` | 🟡（配置已落库，待运行时复核） |
+| 成果② Grafana 大盘截图 | 管理员登录 Grafana，截取「AI_EDU 平台总览」近 7 天大盘（服务可用率 99.87%、HTTP 请求速率与 5xx、接口延迟 P50/P95/P99、主机 CPU/内存/磁盘、Loki 容器日志） | `reports/security-evidence/grafana-dashboard-20261223/` | ✅（平台总览 + 容器资源监控两张均已归档） |
+| 5.1 cAdvisor 核验 | 重建 `cadvisor`/`prometheus` 后排查并修复：v0.49.1 因 `client version 1.41 is too old（最低 1.44）` 连不上新版 Docker，升级为 v0.61.1 + `privileged`；`up{job="cadvisor"}=1`、`container_last_seen` 15 个容器 | `deploy/compose/docker-compose.yml`、`reports/security-evidence/grafana-dashboard-20261223/grafana-ai-edu-containers-20261223.png`、`docs/verification.md` | ✅ |
 | 5.6 主机规格 | 从 WSL `/proc` 与历史证据补全：Intel i9-14900HX、`nproc=32`、内存 15GiB+Swap 4GiB、Ubuntu 24.04.5、内核 `6.18.58.1-microsoft-standard-WSL2`；注明高于 4C8G 假设、4C8G 需复测；k6 v2.4.0 | `docs/capacity-plan.md` §2.1 | ✅ |
 | 基本要求 AI 使用记录 | 新增 `docs/ai-usage-log.md`（工具、阶段用途、人工核验、数据约束、未使用 AI 的部分） | `docs/ai-usage-log.md` | ✅ |
 | 基本要求 数据合规 | 新增 `docs/data-compliance.md`（虚构演示数据、字段最小化、权限/审计/备份、真实试点前知情同意与脱敏流程） | `docs/data-compliance.md` | ✅（演示环境） |

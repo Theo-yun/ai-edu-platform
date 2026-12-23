@@ -91,7 +91,7 @@
 | 编号 | 整改项 | 对应条目 | 优先级 | 计划完成 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | R1 | 主机防火墙默认拒绝入站，仅放行 80/443 与 SSH 白名单 | 3.2、5.1 | 高 | 上线前 | 已整改（WSL 实测 `ufw` active，default deny incoming，放行 22/80/443；完整 `Status: active` 与 `iptables -P INPUT DROP` 证据见 `reports/security-evidence/20261222T150148Z/01-firewall.txt`；后续采集以 `ufw.conf ENABLED=yes` + systemd enabled 判定 `[OK] R1`） |
-| R2 | 内网 PostgreSQL/Gitea 连接启用 TLS 或同宿主隔离 | 2.3 | 中 | 上线前 | 已整改（同宿主隔离 + 管理端口仅回环：`deploy/compose/docker-compose.yml` 中 Postgres/Gitea/Prometheus/Alertmanager/Grafana 绑定 `127.0.0.1`，Docker bridge 内不跨主机；书面说明与多机 TLS 方案 `reports/security-evidence/R2-intranet-isolation.md`；需在 WSL 执行 `docker compose up -d` 重建容器后按 `ss -lntp` 复核） |
+| R2 | 内网 PostgreSQL/Gitea 连接启用 TLS 或同宿主隔离 | 2.3 | 中 | 上线前 | 已整改（同宿主隔离 + 管理端口仅回环：`deploy/compose/docker-compose.yml` 中 Postgres/Gitea/Prometheus/Alertmanager/Grafana 绑定 `127.0.0.1`，Docker bridge 内不跨主机；书面说明与多机 TLS 方案 `reports/security-evidence/R2-intranet-isolation.md`；2026-12-23 10:0x 已在 WSL 重建并 `ss -lntp` 复核 3000/2222/9090/9093/3001 仅监听 `127.0.0.1`） |
 | R3 | Grafana/Gitea/DB 管理员强口令与登录失败锁定配置截图 | 4.1.1、4.1.2 | 高 | 上线前 | 已整改（2026-12-23 归档 4 张截图：`R3-gitea-login.png` 无注册入口、`R3-gitea-admin-users.png` 6 个账号/`gitadmin` 管理员、`R3-grafana-users.png` 仅 admin 且关闭注册、`R3-portal-lockout-429.png` 门户 5 次 401 后第 6 次 429+`Retry-After: 600`；不存在的用户名不计数；Gitea 无内置失败锁定，以关闭注册+强口令控制，如实记录） |
 | R4 | 镜像 `trivy` 月度扫描记录，镜像引用固定 digest | 4.4.2、4.4.4 | 中 | 第 12 周 | 已整改（2026-12-23 完成两轮 `trivy` 扫描：首轮 `ai-edu/platform:1.0.0` HIGH **64** / CRITICAL **0**（21 CVE）→ 更新 `python:3.12-slim` 并固定 digest 后复扫 HIGH **53** / CRITICAL **0**（16 CVE，消除 5 个 `fixed` 项，剩余全部 `affected/fix_deferred`）；三个 Dockerfile 基础镜像已固定 digest；记录 `reports/security-evidence/r4-trivy/`；按月复扫其他业务镜像与上游修复，应用镜像推仓库后改为 `@sha256:` 引用） |
 | R5 | 异地备份真实目标配置 + 一次异地恢复验证 | 4.5.2 | 高 | 第 10 周 | 已整改（systemd timer 每日 02:15 + rclone/OneDrive 异地；异地副本 sha256 一致并恢复演练通过：RTO 9s、RPO 87s、rows_match/replay_consistent=true，`restore-drill-20261222150551.json`） |
@@ -99,6 +99,6 @@
 | R7 | 补充 NetworkPolicy 与边界入侵检测/告警 | 2.1、3.3、4.4.3 | 中 | 第 13 周 | 已整改（k3s 3 条 NetworkPolicy `[OK] R7`、`optics-vlab`/`gitea` Running；cAdvisor 容器监控 + 告警规则；钉钉实推 firing/resolved 截图 `drill-service-down-20261222/`） |
 | R8 | 可信计算环境说明（依赖机房） | 4.6.1 | 低 | 答辩前 | 已说明（`reports/security-evidence/R8-trust-computing.md`：WSL2 无 vTPM/可信根，暂不符合；列明补偿措施、上线环境 Secure Boot/vTPM 整改要求与风险接受理由，由学校机房/虚拟化平台复核） |
 
-> **2026-12-23 进展**：R1–R8 已全部闭环或书面说明（R1/R3/R4/R5/R6/R7 已整改；R2 已按同宿主隔离整改并附多机 TLS 方案；R8 已书面说明并给出机房整改要求与风险接受理由）。待上线环境复核项：重建容器后确认管理端口仅回环、机房提供 Secure Boot/vTPM 后复核 R8。
+> **2026-12-23 进展**：R1–R8 已全部闭环或书面说明（R1/R3/R4/R5/R6/R7 已整改；R2 已按同宿主隔离整改并附多机 TLS 方案；R8 已书面说明并给出机房整改要求与风险接受理由）。待上线环境复核项：机房提供 Secure Boot/vTPM 后复核 R8（管理端口仅回环已在 WSL 重建后 `ss -lntp` 复核）。
 
 > 使用方法：上线后在 WSL/部署机执行 `bash scripts/collect_security_evidence.sh`（可加 `--trivy`）自动采集命令输出到 `reports/security-evidence/<时间>/`（说明见该目录 `README.md`），再按 `summary.txt` 的 `[OK]/[MISSING]` 逐条补齐截图与整改，结论由「待核验/待整改」更新为「符合」并保留原始输出；外部依赖项（机房物理环境、可信计算 R8）如实写说明。

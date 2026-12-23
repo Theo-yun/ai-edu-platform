@@ -176,17 +176,22 @@ services:
 
   cadvisor:
     # 容器级资源监控（CPU/内存/网络/磁盘），仅 backend 网络供 Prometheus 抓取，不发布宿主机端口
-    # 默认走 DaoCloud 镜像源（gcr.io 国内直连常见超时）；海外网络可在 .env 设置 CADVISOR_IMAGE=gcr.io/cadvisor/cadvisor:v0.49.1
-    image: ${CADVISOR_IMAGE:-gcr.m.daocloud.io/cadvisor/cadvisor:v0.49.1}
+    # 默认走 DaoCloud 镜像源（ghcr.io 国内直连常见超时）；海外网络可在 .env 设置 CADVISOR_IMAGE=ghcr.io/google/cadvisor:v0.61.1
+    # v0.61.1：Docker 29+ 要求 API >=1.44，旧版 v0.49.1 使用 client 1.41 会被拒（client version 1.41 is too old）；gcr.io 仓库最新只到 v0.55.1
+    image: ${CADVISOR_IMAGE:-ghcr.m.daocloud.io/google/cadvisor:v0.61.1}
     restart: unless-stopped
+    # cAdvisor 需读取宿主机 cgroup 与 Docker API 才能看到容器；不发布端口，仅 backend 网络内可访问
+    privileged: true
     command:
       - --docker_only=true
+      - --docker=unix:///var/run/docker.sock
       - --housekeeping_interval=15s
       - --store_container_labels=false
     volumes:
       - /:/rootfs:ro
-      - /var/run:/var/run:ro
+      - /var/run:/var/run:rw
       - /sys:/sys:ro
+      - /sys/fs/cgroup:/sys/fs/cgroup:ro
       - /var/lib/docker/:/var/lib/docker:ro
       - /dev/disk/:/dev/disk:ro
     devices:
