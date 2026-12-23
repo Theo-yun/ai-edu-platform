@@ -81,6 +81,8 @@ curl -fsS -b /tmp/ai_edu.cookies https://<host>/api/v1/exams/midterm-2026/questi
 
 **触发告警**：`DiskSpaceLow`（<15%，warning）、`DiskSpaceCritical`（<5%，critical）。**影响**：PostgreSQL 写失败、容器无法写日志、备份失败。
 
+> 演练记录（2026-12-23）：脚本 `scripts/drill_disk_tls.sh` 以阈值注入（临时将 `DiskSpaceLow` 阈值 0.15→0.99，未真实写满根分区）验证「firing → 钉钉 → 恢复 → resolved」全链路，并执行 §2.1 只读定位；时间线、诊断输出与局限见 `reports/security-evidence/drill-disk-tls-20261223/README.md`。
+
 ### 2.1 定位占用
 
 ```bash
@@ -178,6 +180,8 @@ curl -fsS -b /tmp/ai_edu.cookies 'https://<host>/api/v1/signals?type=code_commit
 ## 4. 证书过期
 
 **触发告警**：`TLSCertExpiringSoon`（剩余 <14 天）。**影响**：浏览器拦截、Webhook 投递失败、监控探测失败。
+
+> 演练记录（2026-12-23）：`scripts/drill_disk_tls.sh tls` 用 3 天有效期自签证书 + `nginx -s reload` 触发 `TLSCertExpiringSoon`（11:03:30 firing → 11:07:09 恢复原证书 → 11:07:14 解除，钉钉 firing/resolved 已截图），留档 `reports/security-evidence/drill-disk-tls-20261223/`。排查要点：`blackbox-tls` 目标必须写成 `nginx:443`（TCP 探测器不接受 `https://` scheme），否则探测失败、无 `probe_ssl_earliest_cert_expiry` 指标，规则永不触发。
 
 ### 4.1 检查当前证书
 

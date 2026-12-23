@@ -23,9 +23,9 @@ bash scripts/collect_security_evidence.sh --trivy    # 同时执行 trivy 镜像
 | R4 | trivy 月度扫描记录、镜像 digest | 脚本 `--trivy` + `05-image-digests.txt` | 已闭环（2026-12-23）：`r4-trivy/` 含首轮（HIGH 64 / CRITICAL 0，21 CVE）与基础镜像更新后复扫（HIGH 53 / CRITICAL 0，16 CVE，消除 5 个 `fixed` 项）原始输出与 `README.md`；三个 Dockerfile 基础镜像已固定 digest；按月归档 `R4-trivy-<镜像>-YYYYMMDD.txt` |
 | R5 | rclone 异地副本恢复验证 | 配置远端后执行 `drill.sh` | 已闭环：`reports/generated/restore-drill-20261222150551.json` + `docs/verification.md` 第三轮实测（异地副本 sha256 一致，RTO 9s/RPO 87s） |
 | R6 | 审计日志只追加触发器 | 脚本 `08-postgres-audit.txt`（`audit_log_no_update_delete`） | 已闭环，保留输出 |
-| R7 | NetworkPolicy 与边界告警 | `kubectl -n ai-edu get networkpolicy` + 告警截图 | 已闭环：`09-k3s-networkpolicy.txt`（3 条） + `drill-service-down-20261222/`（钉钉 firing/resolved 截图） |
+| R7 | NetworkPolicy 与边界告警 | `kubectl -n ai-edu get networkpolicy` + 告警截图 | 已闭环：`09-k3s-networkpolicy.txt`（3 条） + 告警实推截图：`drill-service-down-20261222/`（ServiceDown）、`drill-disk-tls-20261223/`（DiskSpaceLow、TLSCertExpiringSoon） |
 | R8 | 可信计算说明（依赖机房） | 书面说明 | 已说明（2026-12-23）：`R8-trust-computing.md`（WSL2 无 vTPM/可信根，列明补偿措施、机房 Secure Boot/vTPM 整改要求与风险接受理由） |
-| 演练 | 服务宕机 / 磁盘写满 / 证书过期 / 数据库恢复 | 按 `docs/runbook.md` 逐场景演练 | 服务宕机：`drill-service-down-20261222/`（已完成）；数据库恢复：3 次 `restore-drill-*.json`；磁盘写满、证书过期待演练 |
+| 演练 | 服务宕机 / 磁盘写满 / 证书过期 / 数据库恢复 | 按 `docs/runbook.md` 逐场景演练 | 四场景均已完成：服务宕机 `drill-service-down-20261222/`；磁盘写满与证书过期 `drill-disk-tls-20261223/`（2026-12-23，`scripts/drill_disk_tls.sh`）；数据库恢复 3 次 `restore-drill-*.json` |
 
 ## 注意
 

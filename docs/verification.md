@@ -101,7 +101,7 @@
 - **证据脚本修正**：镜像摘要改为优先 `docker compose config --images` 并过滤 `#/$` 回显行，消除 WARN 误报；cAdvisor 默认镜像走 `gcr.m.daocloud.io` 镜像源；`sudo -n ufw status` 在 sudo 缓存过期后会失败，脚本新增读取 `/etc/ufw/ufw.conf`（`ENABLED=yes`）与 `systemctl is-active/enabled ufw` 作为 R1 判定依据，并在 `10-backup-and-schedule.txt` 同时检出 `ai-edu-backup.timer` 与 rclone remote 时把 R5 判为 `[OK]`（需在 WSL 以普通用户执行一次 `rclone config create ai-edu-onedrive local`，使 `rclone listremotes` 在非 root 下可见）。
 - **R4 漏洞扫描（2026-12-23）**：以容器方式运行 `aquasec/trivy:0.58.2`（漏洞库经 DaoCloud 镜像 `ghcr.m.daocloud.io/aquasecurity/trivy-db`）扫描 `ai-edu/platform:1.0.0`（Debian 13.8 基础镜像）：首轮 **HIGH 64 / CRITICAL 0**（去重 21 个 CVE）；`docker pull python:3.12-slim`（新 digest `sha256:d34834…e7eb70c14`）重建镜像后复扫 **HIGH 53 / CRITICAL 0**（去重 16 个 CVE），消除 5 个 `fixed` 项（openssl/libssl 2 项、libzstd1、glibc、shadow），剩余全部为 `affected/fix_deferred`（上游 Debian 13 尚无修复）；应用层 Python 包两轮均无 HIGH/CRITICAL；三个 Dockerfile 基础镜像已固定该 digest；记录与处置/复扫计划见 `reports/security-evidence/r4-trivy/`。
 - **R3 管理员安全配置（2026-12-23）**：归档四张截图——`R3-gitea-login.png`（登录页无注册入口，`DISABLE_REGISTRATION=true`）、`R3-gitea-admin-users.png`（管理后台 6 个账号，`gitadmin` 为管理员；经 localhost 访问时的 ROOT_URL 提示属正常）、`R3-grafana-users.png`（仅 `admin`，`GF_USERS_ALLOW_SIGN_UP=false`）、`R3-portal-lockout-429.png`（已存在账号 `teacher` 前 5 次 `HTTP 401`、第 6 次 `HTTP/2 429` + `retry-after: 600` + 「登录失败次数过多，请 10 分钟后再试」；不存在的用户名不计数以防枚举/恶意锁定；验证后已清理锁定记录 `DELETE 1`）。Gitea 无内置失败锁定，以关闭公开注册 + 管理员建号 + 强口令控制，如实记录。
-- **剩余**：R2/R8 书面说明；任务书试点规模、Git 仓库与核心 0 行改动证据、磁盘写满/证书过期演练、论文/视频/周报。
+- **剩余（截至第三轮）**：R2/R8 书面说明；任务书试点规模、Git 仓库与核心 0 行改动证据、磁盘写满/证书过期演练、论文/视频/周报。（R2/R8、Git 仓库与核心 0 行证据、周报已在 2026-12-23 补齐；磁盘写满/证书过期演练见下节；试点规模、论文/视频待完成。）
 
 ## 门户客户化改造验证（2026-12-23，WSL2 全栈）
 
@@ -123,6 +123,15 @@
 - **主机规格补齐**：从 WSL `/proc` 与 `reports/security-evidence/20261222T150148Z/00-system.txt` 补全：Intel i9-14900HX、`nproc=32`、内存 15GiB + Swap 4GiB、Ubuntu 24.04.5、内核 `6.18.58.1-microsoft-standard-WSL2`；`docs/capacity-plan.md` 新增 §2.1 说明实测环境高于 4C8G 假设及版本信息（k6 v2.4.0）。
 - **新增文档**：`docs/ai-usage-log.md`（AI 工具使用记录）、`docs/data-compliance.md`（数据合规与隐私保护说明）、`docs/weekly-reports/{README,2026-12-21,2026-12-23}.md`（周报补录）；`README.md` 补充端口回环/备份工具偏离说明与 `users.example.json` 演示口令警示；`docs/taskbook-checklist.md` 更新各条状态并新增「第十节 第四轮补齐记录」。
 - **Git 仓库与核心 0 行证据**：2026-12-23 在项目根目录补建 Git：`main` 基线提交 `41bf061`（由 01:10 客户化改造前备份快照重建），功能分支 `feature/portal-customization` 提交 `a708b99`（本轮门户客户化/等保材料，24 文件）与 `380dc6b`（适配器隔离说明）；`git diff main..HEAD -- packages/ai_edu packages/adapters` 为 0 行；`git grep` 显示核心仅 `server.py` 2 行适配器工厂接线；新增 `docs/adapter-isolation-evidence.md`；`.env`/`data/`/`reports/generated/` 未跟踪、实际密钥 0 命中；WSL 已同步 `.git`。
+
+## 磁盘写满与证书过期演练（2026-12-23 上午，WSL2 全栈）
+
+- **脚本**：新增 `scripts/drill_disk_tls.sh`（`bash scripts/drill_disk_tls.sh` 跑两场景；`bash scripts/drill_disk_tls.sh tls` 仅证书场景；结束/异常退出自动恢复 `alerts.yml` 与证书并重载 Prometheus/Nginx）。
+- **磁盘写满（阈值注入）**：备份后将 `DiskSpaceLow` 可用比例阈值原地 `0.15→0.99`（基线根分区 `/dev/sdd` 1007G、可用 946G，可用比例 0.939），10:29:09 重载 Prometheus → 10:34:15 `DiskSpaceLow` firing（for 5m，activeAt `02:29:12Z`）→ 钉钉收到 `AI_EDU 告警 [firing] 共 1 条`（warning，实例 `node-exporter:9100`，主机根分区可用空间低于 15%）→ 10:44:15 还原 → 10:44:30 告警解除 → 钉钉收到 `[resolved]`；告警期间执行 Runbook §2.1 只读定位（`df -h`、`docker system df -v`、`du /var/backups /var/log`）。**局限**：未真实写满根分区（风险不可接受），未实测写满后 PostgreSQL 写失败/日志无法写入等次生影响，也未执行 §2.2 清理。
+- **证书过期**：`CERT_DAYS=3` 重签自签证书（`notAfter=2026-12-26 02:29 UTC`）并 `nginx -s reload` 热加载；10:53:21 注入 → 10:53:28 规则 pending → 11:03:30 `TLSCertExpiringSoon` firing（for 10m，实例 `nginx:443`）→ 钉钉 firing → 11:07:09 恢复原 365 天证书（2027-12-17 到期）→ 11:07:14 解除 → 钉钉 `[resolved]`；恢复后 `healthz {"status":"ok"}`、探测全部 up。
+- **排查并修复两处探活缺陷**（`deploy/compose/prometheus/prometheus.yml`）：① `blackbox-tls` 目标原为 `https://nginx:443`，TCP 探测器要求 `host:port`，导致 `probe_success=0`、从未产出 `probe_ssl_earliest_cert_expiry`，`TLSCertExpiringSoon` 永远不会触发；改为 `nginx:443` 后 `probe_success=1`、证书指标出现。② 排查时发现 `HttpProbeFailed`（critical）自 09:49 起持续 firing，原因是探测目标 `/api/v1/exams/midterm-2026/questions` 在 RBAC 后返回 401；改为匿名可用的 `https://nginx/ai-edu/readyz`（200）后解除。修复后 4 个探测目标（3×blackbox-http + 1×blackbox-tls）全部 `probe_success=1`，告警列表清空。
+- **留档**：`reports/security-evidence/drill-disk-tls-20261223/`（`README.md` + `01-dingtalk-disk-firing-resolved.png`、`02-dingtalk-tls-firing-resolved.png`）、`reports/generated/drill-disk-tls-20261223T102906.{json,log}`（第一轮，磁盘场景通过、证书场景因上述缺陷未触发超时恢复）、`reports/generated/drill-disk-tls-20261223T105318.{json,log}`（第二轮 `tls` 模式，证书场景通过）；`docs/runbook.md` §2/§4 已补演练记录与排查要点。
+- **结论**：任务书 7.2 要求的四类场景（服务宕机、磁盘写满、数据库损坏恢复、证书过期）均已有演练记录；磁盘场景为阈值注入（已如实说明边界）。
 
 ## 常用验证命令（WSL2 仓库根目录）
 

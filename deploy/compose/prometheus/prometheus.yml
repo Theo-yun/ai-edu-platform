@@ -48,7 +48,8 @@ scrape_configs:
     static_configs:
       - targets:
           - https://nginx/healthz
-          - https://nginx/api/v1/exams/midterm-2026/questions
+          # 考试题目接口需登录（RBAC 后返回 401），不适合作为匿名探活目标；改为经 Nginx 的 AI_EDU 就绪探针
+          - https://nginx/ai-edu/readyz
           - https://nginx/vlab/
     relabel_configs:
       - source_labels: [__address__]
@@ -64,7 +65,8 @@ scrape_configs:
       module: [https_tls]
     static_configs:
       - targets:
-          - https://nginx:443
+          # tcp 探测器要求 host:port（不带 scheme），否则 blackbox 探测失败、无 TLS 证书指标
+          - nginx:443
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

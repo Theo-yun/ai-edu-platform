@@ -61,7 +61,7 @@
 | --- | --- | --- | --- | --- |
 | 4.4.1 | 最小安装 | 遵循最小安装原则，仅安装需要的组件和应用程序 | 符合（仓库证据） | 镜像基于 `python:3.12-slim` / `alpine`，应用零第三方依赖核心，运行镜像无编译工具链 |
 | 4.4.2 | 漏洞修补 | 关闭不需要的系统服务、默认共享和高危端口，及时修补漏洞 | 部分符合 | 对外仅 80/443/SSH（Gitea SSH 端口可改）；`trivy` 已完成两轮扫描（2026-12-23，`ai-edu/platform:1.0.0`，Debian 13.8）：首轮 **HIGH 64 / CRITICAL 0**（21 个去重 CVE），更新 `python:3.12-slim` 并固定 digest 后复扫 **HIGH 53 / CRITICAL 0**（16 个去重 CVE），已消除 5 个 `fixed` 项；剩余 16 个全部为 `affected/fix_deferred`（上游 Debian 13 尚未发布修复），应用层 Python 依赖无 HIGH/CRITICAL；容器非 root/只读/cap-drop 降低可利用性；整改：按月复扫跟踪上游修复，记录见 `reports/security-evidence/r4-trivy/` |
-| 4.4.3 | 入侵行为检测 | 检测到攻击行为时记录并告警 | 符合（实测） | Prometheus 规则含 `WebhookSignatureFailures`、5xx、服务宕机、容器异常等告警；Alertmanager → `alert-relay` → 钉钉机器人实推演练通过（停 `optics-vlab` 后收到 `ServiceDown [firing]`，恢复后收到 `[resolved]`，留档 `reports/security-evidence/drill-service-down-20261222/`）；主机登录失败告警可在后续接入 fail2ban exporter 增强 |
+| 4.4.3 | 入侵行为检测 | 检测到攻击行为时记录并告警 | 符合（实测） | Prometheus 规则含 `WebhookSignatureFailures`、5xx、服务宕机、容器异常、磁盘、备份、证书等告警；Alertmanager → `alert-relay` → 钉钉机器人实推演练通过：停 `optics-vlab` 后收到 `ServiceDown [firing]`，恢复后收到 `[resolved]`（留档 `reports/security-evidence/drill-service-down-20261222/`）；2026-12-23 补充磁盘写满（阈值注入）与证书过期（3 天自签证书）两场景实推，`DiskSpaceLow`、`TLSCertExpiringSoon` 均 firing/resolved 并截图（`reports/security-evidence/drill-disk-tls-20261223/`）；主机登录失败告警可在后续接入 fail2ban exporter 增强 |
 | 4.4.4 | 数据有效性校验 | 对重要程序或文件进行完整性检测 | 部分符合 | 三个业务 Dockerfile 的基础镜像已固定 digest（`python:3.12-slim@sha256:d34834…e7eb70c14`，2026-12-23 更新后）；镜像标签固定版本；备份 sha256；`05-image-digests.txt` 记录了全部本地镜像的 `RepoDigests` 与应用镜像 ID；`r4-trivy/` 留存首轮与基础镜像更新后的复扫记录（HIGH 64→53 / CRITICAL 0）；整改：应用镜像推送仓库后统一按 `@sha256:` 引用，发布前执行 trivy 扫描 |
 
 ### 4.5 数据备份恢复
@@ -96,7 +96,7 @@
 | R4 | 镜像 `trivy` 月度扫描记录，镜像引用固定 digest | 4.4.2、4.4.4 | 中 | 第 12 周 | 已整改（2026-12-23 完成两轮 `trivy` 扫描：首轮 `ai-edu/platform:1.0.0` HIGH **64** / CRITICAL **0**（21 CVE）→ 更新 `python:3.12-slim` 并固定 digest 后复扫 HIGH **53** / CRITICAL **0**（16 CVE，消除 5 个 `fixed` 项，剩余全部 `affected/fix_deferred`）；三个 Dockerfile 基础镜像已固定 digest；记录 `reports/security-evidence/r4-trivy/`；按月复扫其他业务镜像与上游修复，应用镜像推仓库后改为 `@sha256:` 引用） |
 | R5 | 异地备份真实目标配置 + 一次异地恢复验证 | 4.5.2 | 高 | 第 10 周 | 已整改（systemd timer 每日 02:15 + rclone/OneDrive 异地；异地副本 sha256 一致并恢复演练通过：RTO 9s、RPO 87s、rows_match/replay_consistent=true，`restore-drill-20261222150551.json`） |
 | R6 | 审计日志只追加保护（权限/触发器）与保留期 ≥6 个月 | 4.3.2 | 中 | 第 12 周 | 已整改（SQLite/PostgreSQL 触发器 + 单测通过，WSL PostgreSQL 实测 `[OK] R6`；保留期随备份策略设置） |
-| R7 | 补充 NetworkPolicy 与边界入侵检测/告警 | 2.1、3.3、4.4.3 | 中 | 第 13 周 | 已整改（k3s 3 条 NetworkPolicy `[OK] R7`、`optics-vlab`/`gitea` Running；cAdvisor 容器监控 + 告警规则；钉钉实推 firing/resolved 截图 `drill-service-down-20261222/`） |
+| R7 | 补充 NetworkPolicy 与边界入侵检测/告警 | 2.1、3.3、4.4.3 | 中 | 第 13 周 | 已整改（k3s 3 条 NetworkPolicy `[OK] R7`、`optics-vlab`/`gitea` Running；cAdvisor 容器监控 + 告警规则；钉钉实推 firing/resolved 截图 `drill-service-down-20261222/`，2026-12-23 补磁盘 `DiskSpaceLow`、证书 `TLSCertExpiringSoon` 实推 `drill-disk-tls-20261223/`；同时修复 blackbox-tls 目标写法与 HTTP 探活 401 问题） |
 | R8 | 可信计算环境说明（依赖机房） | 4.6.1 | 低 | 答辩前 | 已说明（`reports/security-evidence/R8-trust-computing.md`：WSL2 无 vTPM/可信根，暂不符合；列明补偿措施、上线环境 Secure Boot/vTPM 整改要求与风险接受理由，由学校机房/虚拟化平台复核） |
 
 > **2026-12-23 进展**：R1–R8 已全部闭环或书面说明（R1/R3/R4/R5/R6/R7 已整改；R2 已按同宿主隔离整改并附多机 TLS 方案；R8 已书面说明并给出机房整改要求与风险接受理由）。待上线环境复核项：机房提供 Secure Boot/vTPM 后复核 R8（管理端口仅回环已在 WSL 重建后 `ss -lntp` 复核）。

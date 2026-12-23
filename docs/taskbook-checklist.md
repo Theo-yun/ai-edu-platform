@@ -49,7 +49,7 @@
 
 | # | 任务书要求 | 现状与证据 | 状态 | 缺口 / 优化 |
 | --- | --- | --- | --- | --- |
-| 5.1 | Prometheus + Grafana 监控主机、容器、接口延迟与错误率 | 主机：node-exporter；接口延迟/错误率：`ai_edu_http_request_duration_seconds` / `ai_edu_http_requests_total` + Grafana 面板；探活：blackbox（HTTP + TLS 证书有效期）；cAdvisor 服务（`ghcr.m.daocloud.io/google/cadvisor:v0.61.1`）、Prometheus `cadvisor` job、Grafana `ai-edu-containers` 面板已在 WSL 实测：`up{job="cadvisor"}=1`、`container_last_seen` 发现 15 个容器、Prometheus 9 个 target 全部 up | ✅ | 已归档 Grafana 平台总览 + 容器资源监控两张截图 `reports/security-evidence/grafana-dashboard-20261223/`（容器数 15、CPU 0.009 核、内存 44.0 MiB 及各容器 CPU/内存/网络/磁盘曲线） |
+| 5.1 | Prometheus + Grafana 监控主机、容器、接口延迟与错误率 | 主机：node-exporter；接口延迟/错误率：`ai_edu_http_request_duration_seconds` / `ai_edu_http_requests_total` + Grafana 面板；探活：blackbox（HTTP + TLS 证书有效期）；cAdvisor 服务（`ghcr.m.daocloud.io/google/cadvisor:v0.61.1`）、Prometheus `cadvisor` job、Grafana `ai-edu-containers` 面板已在 WSL 实测：`up{job="cadvisor"}=1`、`container_last_seen` 发现 15 个容器、Prometheus 9 个 target 全部 up。2026-12-23 演练时修复两处探活配置：`blackbox-tls` 目标由 `https://nginx:443` 改为 `nginx:443`（TCP 探测器要求 `host:port`，原写法 `probe_success=0` 且无证书指标）；HTTP 探活目标由登录后返回 401 的考试题目接口改为 `https://nginx/ai-edu/readyz`，修复后 `HttpProbeFailed` 解除、4 个探测全部 success | ✅ | 已归档 Grafana 平台总览 + 容器资源监控两张截图 `reports/security-evidence/grafana-dashboard-20261223/`（容器数 15、CPU 0.009 核、内存 44.0 MiB 及各容器 CPU/内存/网络/磁盘曲线）；2026-12-23 补充磁盘写满、证书过期两场景告警演练留档 `reports/security-evidence/drill-disk-tls-20261223/` |
 | 5.2 | Loki 集中收集日志 | `loki` + `promtail`（抓 Docker 容器日志，标签 service=ai-edu/optics-vlab/gitea/nginx），Grafana logs 面板；保留期 7 天 | ✅ | — |
 | 5.3 | 告警推送到企业微信、钉钉或邮件 | Alertmanager → `alert-relay:9095`（支持 wecom / dingtalk markdown、`ALERT_WEBHOOK_URL`）；Prometheus 告警规则覆盖服务宕机、5xx、P95、Webhook 验签失败、磁盘、备份过期、证书将过期、容器异常。**WSL 实测已接通钉钉自定义群机器人**（`.env`：`ALERT_MODE=dingtalk` + Webhook 地址，不入库）：停 `optics-vlab` 后收到 `AI_EDU 告警 [firing] 共 1 条`（`ServiceDown`、critical、`optics-vlab:8090`），恢复后收到 `[resolved]`，截图归档 `reports/security-evidence/drill-service-down-20261222/` | ✅ | 可选：学校若开放企业微信自定义机器人可切换 `ALERT_MODE=wecom`；后续可加邮件通道 |
 | 5.4 | 数据库每日自动备份并异地保存一份 | `deploy/backup/backup.sh`：`pg_dump -Fc` + sha256 + `pg_restore --list` + 清理 + `rclone` 异地 + textfile 指标；`restore.sh`、`drill.sh`；**WSL 已安装 systemd `ai-edu-backup.service` + `ai-edu-backup.timer`（每日 02:15、Persistent）**，首次手动运行 `status=0/SUCCESS` 生成 `/var/backups/ai-edu/ai_edu_20261222T150433Z.dump`（1.2M）+ `.sha256`；`/etc/default/ai-edu-backup` 配置 `BACKUP_RCLONE_REMOTE=ai-edu-onedrive:.../OneDrive/ai-edu-offsite`，异地副本同文件已同步，`systemctl list-timers` 显示下次触发 | ✅ | 已用 `systemctl start` 手动验证；次日 02:15 自动触发后可再 `journalctl -u ai-edu-backup.service` 复核一次 |
@@ -70,14 +70,14 @@
 | # | 任务书要求 | 现状与证据 | 状态 | 缺口 / 优化 |
 | --- | --- | --- | --- | --- |
 | 7.1 | 编写运维手册与故障处置预案（Runbook），至少覆盖服务宕机、磁盘写满、数据库损坏恢复、证书过期 | `docs/runbook.md` §0 变更纪律、§1 服务宕机、§2 磁盘写满、§3 数据库损坏恢复、§4 证书过期、§5 性能劣化、§6 告警链路自检 | ✅ | — |
-| 7.2 | 逐一实际演练 | 已有记录：备份恢复 ×3（本地 2 次 + 异地副本 1 次，`restore-drill-*.json`）、k3s 滚动/回滚（`k3s-rollout-drill-*.json`）、**服务宕机告警演练 1 次（2026-12-22：停 `optics-vlab` → 钉钉收到 `ServiceDown [firing]` → 恢复 → 收到 `[resolved]`，`reports/security-evidence/drill-service-down-20261222/`）**；磁盘写满、证书过期两个场景仍无演练记录（仅步骤） | 🟡 | 按 Runbook 补：磁盘写满（阈值/大文件构造 `DiskSpaceLow`）、证书过期（临时过期证书触发 `TLSCertExpiringSoon`）；把时间线、告警截图、恢复耗时写入 `docs/backup-restore-drill.md` 或 `reports/generated/` |
+| 7.2 | 逐一实际演练 | 已有记录：备份恢复 ×3（本地 2 次 + 异地副本 1 次，`restore-drill-*.json`）、k3s 滚动/回滚（`k3s-rollout-drill-*.json`）、**服务宕机告警演练 1 次（2026-12-22：停 `optics-vlab` → 钉钉收到 `ServiceDown [firing]` → 恢复 → 收到 `[resolved]`，`reports/security-evidence/drill-service-down-20261222/`）**；**磁盘写满告警演练（2026-12-23 10:29–10:44：阈值注入 0.15→0.99 模拟根分区可用比例跌破阈值，10:34:15 `DiskSpaceLow` firing → 钉钉收到 firing/resolved，同时执行 §2.1 只读定位；未真实写满磁盘，局限已如实记录）**；**证书过期演练（2026-12-23 10:53–11:07：3 天有效期自签证书热加载，11:03:30 `TLSCertExpiringSoon` firing → 钉钉收到 firing/resolved → 恢复原证书 11:07:09 → 11:07:14 解除）**；两场景留档 `reports/security-evidence/drill-disk-tls-20261223/`、报告 `reports/generated/drill-disk-tls-20261223T{102906,105318}.json`，脚本 `scripts/drill_disk_tls.sh`（可重跑） | ✅（四类场景均有演练记录；磁盘场景为阈值注入，未实测写满后次生故障） | 磁盘场景未实测写满后的次生影响（PostgreSQL 写失败、日志无法写入）与 §2.2 清理步骤；生产换正式 CA 证书后按 Runbook §4.2 方式 A 复核 |
 
 ## 二、可展示成果（任务书（四）①–⑦）
 
 | 成果 | 现状 | 状态 |
 | --- | --- | --- |
 | ① 基础设施代码仓库（Helm/k8s 清单、CI 模板、监控面板配置，敏感信息抽离） | 本目录即交付物：`deploy/helm`、`deploy/k3s`、`ci_templates`、`deploy/compose/grafana/dashboards`、`deploy/compose/prometheus`；凭据均占位/Secret | ✅（但**无 git 仓库**，还不是真正「仓库」形态，见基本要求 2） |
-| ② Grafana 监控大盘与告警演练记录 | 大盘 JSON 有（`ai-edu-overview.json`、`ai-edu-containers.json`），数据源自动配置；**告警演练记录已有**（钉钉 firing/resolved 截图 + 时间线 `reports/security-evidence/drill-service-down-20261222/`）；已归档 Grafana 平台总览与容器资源监控两张大盘截图 `reports/security-evidence/grafana-dashboard-20261223/`（总览：服务可用率 99.87%、HTTP/请求延迟/主机/Loki 日志；容器：15 个容器数量/CPU/内存/网络/磁盘） | ✅ |
+| ② Grafana 监控大盘与告警演练记录 | 大盘 JSON 有（`ai-edu-overview.json`、`ai-edu-containers.json`），数据源自动配置；**告警演练记录已有**（钉钉 firing/resolved 截图 + 时间线：服务宕机 `drill-service-down-20261222/`；磁盘写满与证书过期 `drill-disk-tls-20261223/`）；已归档 Grafana 平台总览与容器资源监控两张大盘截图 `reports/security-evidence/grafana-dashboard-20261223/`（总览：服务可用率 99.87%、HTTP/请求延迟/主机/Loki 日志；容器：15 个容器数量/CPU/内存/网络/磁盘） | ✅ |
 | ③ 恢复演练报告（RTO、RPO 实测值） | `reports/generated/restore-drill-report-20261218.md` + `docs/backup-restore-drill.md` | ✅ |
 | ④ 压测报告 | `reports/generated/loadtest-report-20261218.md` + `docs/capacity-plan.md` §5 | ✅ |
 | ⑤ Runbook | `docs/runbook.md` | ✅ |
@@ -191,3 +191,14 @@
 | 基本要求 周报 | 补录 `docs/weekly-reports/2026-12-21.md`、`2026-12-23.md` 与索引 | `docs/weekly-reports/` | ✅（补录） |
 | 偏离说明 | README 补充端口回环、备份工具（`pg_dump` 替代 restic/pgBackRest）说明与示例口令警示 | `README.md` | ✅ |
 | 基本要求 Git/分支与核心 0 行证据 | 2026-12-23 补建 Git 仓库（`main` 基线快照 + `feature/portal-customization` 分支提交门户客户化/等保材料），`git diff main..HEAD -- packages/ai_edu packages/adapters` 为 0 行；新增适配器隔离与核心 0 行证据说明 | `docs/adapter-isolation-evidence.md`、Git 提交 `41bf061`/`a708b99`/`380dc6b` | ✅（补建；历史缺口已如实说明） |
+
+## 十一、第五轮补齐记录（2026-12-23 11:10，WSL2 实测）
+
+| 缺口 | 本轮完成 | 证据 / 留档 | 状态 |
+| --- | --- | --- | --- |
+| 7.2 磁盘写满场景演练 | 新增演练脚本 `scripts/drill_disk_tls.sh`；磁盘场景采用阈值注入（临时把 `DiskSpaceLow` 可用比例阈值 0.15→0.99，模拟可用空间跌破阈值；不真实写满 1007G 的 WSL 根分区），同时执行 Runbook §2.1 只读定位（`df`/`docker system df`/`du`）。时间线：10:29:08 注入 → 10:34:15 `DiskSpaceLow` firing（for 5m）→ 钉钉收到 firing/resolved（实例 node-exporter:9100）→ 10:44:15 恢复 → 10:44:30 解除 | `reports/security-evidence/drill-disk-tls-20261223/{README.md,01-dingtalk-disk-firing-resolved.png}`、`reports/generated/drill-disk-tls-20261223T102906.{json,log}` | ✅（局限已如实记录：未实测写满后次生故障与 §2.2 清理） |
+| 7.2 证书过期场景演练 | 3 天有效期自签证书（`CERT_DAYS=3`）+ `nginx -s reload` 热加载 → 10:53:28 规则 pending → 11:03:30 `TLSCertExpiringSoon` firing（for 10m，实例 nginx:443）→ 钉钉 firing/resolved → 11:07:09 恢复原 365 天证书 → 11:07:14 解除；恢复后 `healthz` 正常、探测全部 up | `reports/security-evidence/drill-disk-tls-20261223/{README.md,02-dingtalk-tls-firing-resolved.png}`、`reports/generated/drill-disk-tls-20261223T105318.{json,log}` | ✅（首轮因下述探测配置缺陷未触发，修复后以 `tls` 模式重跑通过） |
+| 5.1 探活配置缺陷修复 | ① `blackbox-tls` 目标 `https://nginx:443` → `nginx:443`：TCP 探测器要求 `host:port`，原写法 `probe_success=0` 且无 `probe_ssl_earliest_cert_expiry`，证书告警规则永远不触发；② HTTP 探活目标 `/api/v1/exams/midterm-2026/questions` 在 RBAC 后返回 401 使 `HttpProbeFailed`（critical）自 09:49 持续 firing，改为匿名可用的 `https://nginx/ai-edu/readyz`（200） | `deploy/compose/prometheus/prometheus.yml`、`docs/change-log.md`、`docs/verification.md` | ✅（修复后 4 个探测全部 success、告警列表清空） |
+| 文档同步 | `docs/runbook.md` §2/§4 增加演练记录与排查要点；`docs/security-baseline.md` 4.4.3/R7 补充演练；`reports/security-evidence/README.md` 演练行改为四场景已完成；`docs/weekly-reports/2026-12-23.md` 同步 | 对应文档 | ✅ |
+
+> 截至本轮，任务书 7.2 要求的四类场景（服务宕机、磁盘写满、数据库损坏恢复、证书过期）均已有演练留档；剩余缺口为试点规模 ≥5 仓库/≥50 实名账号与长期可用率数据（需真实试点）、4C8G 目标机型复测、论文与演示视频。
