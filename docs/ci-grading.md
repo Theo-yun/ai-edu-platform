@@ -212,7 +212,7 @@ docker compose exec -T ai-edu python scripts/verify_auto_assessment.py --repo st
 # 预期最后输出：[4/4] 自动测评完成：verdict=PASS reasons=[]，并打印 grade_results 记录
 ```
 
-> 实测记录（2026-12-23 14:08，WSL2 Docker 栈）：`deploy_grader.sh` 构建 `ai-edu/grader-python:3.12` 并启动 `grader`（`/healthz` backend=engine），engine 沙箱自测 4/4 一致；`verify_auto_assessment.py --repo stu230106/project-a` 输出 `[4/4] 自动测评完成：verdict=PASS reasons=[]`，`assessment_id=ci-stu230106-project-a-70e7f9591047`，两轮判分各 516ms / 534ms；门户 `GET /api/v1/assessments` 可查到该记录，审计日志 `assessment.auto`（actor=`system`）。证据：`reports/generated/auto-assess-e2e-docker-20261223.json`、`reports/generated/grader-selftest-engine.json`。CI 模板的收尾作业会以 `workflow_run completed` 负载（HMAC 签名）上报平台，真实 push 触发 CI 完成后走同一链路自动判分。
+> 实测记录（2026-12-23 14:08，WSL2 Docker 栈）：`deploy_grader.sh` 构建 `ai-edu/grader-python:3.12` 并启动 `grader`（`/healthz` backend=engine），engine 沙箱自测 4/4 一致；`verify_auto_assessment.py --repo stu230106/project-a` 输出 `[4/4] 自动测评完成：verdict=PASS reasons=[]`，`assessment_id=ci-stu230106-project-a-70e7f9591047`，两轮判分各 516ms / 534ms；门户 `GET /api/v1/assessments` 可查到该记录，审计日志 `assessment.auto`（actor=`system`）。证据：`reports/generated/auto-assess-e2e-docker-20261223.json`、`reports/generated/grader-selftest-engine.json`。另已实测真实 push 全流程（14:12–14:13）：推送 `tests/test_auto_assess_flow.py` → CI 完成上报 → 3 秒后自动判分 PASS（`ci-stu230106-project-a-26bcd0742abb`，`assignment=ci`），证据 `reports/generated/auto-assess-ci-flow-20261223.json`。CI 模板的收尾作业会以 `workflow_run completed` 负载（HMAC 签名）上报平台，真实 push 触发 CI 完成后走同一链路自动判分。
 
 也可以直接向试点仓库推一个提交，等待 Gitea Actions 完成后在门户「测评结果」页或
 `GET /api/v1/assessments` 查看自动生成的记录。
