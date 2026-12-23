@@ -10,7 +10,7 @@
 - [ ] 所有默认/演示口令已替换为随机强口令，`.env` 权限 600，真实密钥不进入 Git、聊天记录或截图。
 - [ ] `GITEA_ROOT_URL` 使用校内 DNS 可解析域名和受信任 TLS 证书；Runner 作业容器能访问该域名，不在生产长期禁用 TLS 校验。
 - [ ] 清理演示账号和压测答卷，只导入已授权名单；模板仓库不计入班级项目仓库。
-- [ ] 每日备份同时覆盖 `ai_edu` 与 `gitea` 两个库，异地副本启用加密，完成一次恢复演练。
+- [ ] 每日备份同时覆盖 `ai_edu` 与 `gitea` 两个库，按 `docs/backup-restore-drill.md` §2.1 设置 `BACKUP_ENCRYPTION=age`，确认指标 `backup_encrypted=1`，并使用单独保管的私钥完成一次 `.dump.age` 恢复演练。
 - [ ] 自动测评队列指标、服务健康、主机/容器/数据库和告警全部正常；小范围 5–10 人先跑 3–5 天。
 
 ## 2. 真实名单初始化
@@ -50,9 +50,9 @@ python3 scripts/export_pilot_dataset.py \
   --out /secure/ai-edu-pilot/derived/week-01
 ```
 
-每周同时保存：
+每周同时保存（数据库归档使用 `BACKUP_ENCRYPTION=age`；恢复私钥与归档分开保管）：
 
-- AI_EDU 与 Gitea 加密数据库备份；
+- AI_EDU 与 Gitea 的 `.dump.age` 加密数据库备份及各自 `.sha256`；
 - 当前 Git 提交、镜像版本/摘要和配置哈希；
 - 故障、重启、人工改判、测试数据清理记录；
 - Prometheus 可用性/延迟区间导出。

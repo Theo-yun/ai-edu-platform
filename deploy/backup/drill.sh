@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # 恢复演练：从最新备份恢复到临时库 → 校验关键表行数 → 输出 RTO/RPO 报告 → 清理临时库
-# 用法：deploy/backup/drill.sh [--file xxx.dump] [--report-dir reports/generated]
+# 用法：deploy/backup/drill.sh [--file xxx.dump[.age]] [--report-dir reports/generated]
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
+# shellcheck source=deploy/backup/common.sh
+source "${SCRIPT_DIR}/common.sh"
 REPORT_DIR="${ROOT_DIR}/reports/generated"
 FILE=""
 while [[ $# -gt 0 ]]; do
@@ -18,9 +20,14 @@ mkdir -p "$REPORT_DIR"
 
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/ai-edu}"
 if [[ -z "$FILE" ]]; then
-  FILE="$(ls -1t "${BACKUP_DIR}"/ai_edu_*.dump 2>/dev/null | head -n1 || true)"
+  FILE="$(ls -1t "${BACKUP_DIR}"/ai_edu_*.dump "${BACKUP_DIR}"/ai_edu_*.dump.age 2>/dev/null | head -n1 || true)"
 fi
 [[ -n "$FILE" && -f "$FILE" ]] || { echo "找不到备份文件，请先运行 backup.sh" >&2; exit 1; }
+
+# 与恢复脚本一致，先验证异地取回的归档校验和。
+if [[ -f "${FILE}.sha256" ]]; then
+  (cd "$(dirname "$FILE")" && sha256sum -c "$(basename "${FILE}.sha256")")
+fi
 
 PGHOST="${PGHOST:?需要 PGHOST}"
 PGPORT="${PGPORT:-5432}"
@@ -30,9 +37,29 @@ export PGPASSWORD="${PGPASSWORD:-}"
 
 STAMP="$(date -u +%Y%m%d%H%M%S)"
 DRILL_DB="ai_edu_drill_${STAMP}"
+DRILL_TEMP=""
+cleanup() {
+  [[ -n "$DRILL_TEMP" ]] && backup_remove_file "$DRILL_TEMP"
+}
+trap cleanup EXIT
+
+RESTORE_FILE="$FILE"
+ENCRYPTED=false
+if backup_is_encrypted "$FILE"; then
+  ENCRYPTED=true
+  DRILL_TEMP="$(mktemp "${TMPDIR:-/tmp}/ai-edu-drill.XXXXXX")"
+  echo "[drill] decrypting age archive to temporary file"
+  backup_decrypt_to "$FILE" "$DRILL_TEMP"
+  [[ -s "$DRILL_TEMP" ]] || {
+    echo "解密结果为空，终止演练" >&2
+    exit 1
+  }
+  RESTORE_FILE="$DRILL_TEMP"
+fi
+
 START_TS=$(date +%s)
 psql -d postgres -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${DRILL_DB}\" OWNER \"${PGUSER}\";"
-pg_restore -d "$DRILL_DB" --no-owner --no-privileges --exit-on-error "$FILE"
+pg_restore -d "$DRILL_DB" --no-owner --no-privileges --exit-on-error "$RESTORE_FILE"
 END_TS=$(date +%s)
 RTO=$((END_TS - START_TS))
 
@@ -90,6 +117,7 @@ cat > "$REPORT_FILE" <<EOF
 {
   "timestamp_utc": "${STAMP}",
   "backup_file": "${FILE}",
+  "encrypted": ${ENCRYPTED},
   "measurement": {"rto_seconds": ${RTO}, "rpo_seconds": ${RPO}},
   "targets": {"rto_seconds": 1800, "rpo_seconds": 86400},
   "meets_target": $([[ "$RTO" -le 1800 ]] && echo true || echo false),

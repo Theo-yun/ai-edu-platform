@@ -3,11 +3,12 @@ PYTHON ?= $(shell command -v python 2>/dev/null || command -v python3 2>/dev/nul
 export PYTHONPATH := .
 export PYTHONUTF8 := 1
 
-.PHONY: help install check test replay seed seed-users docker-seed-users run grader-selftest blog-lint
+.PHONY: help install check test backup-scripts-test replay seed seed-users docker-seed-users run grader-selftest blog-lint
 
 help:
 	@echo "make check           编译检查 + 代码规范检查"
 	@echo "make test            运行全部单元测试"
+	@echo "make backup-scripts-test 备份加密/恢复/演练脚本回归（需 bash）"
 	@echo "make replay          重放派生信号并校验一致性"
 	@echo "make seed            写入演示数据（身份、事件、考试题）"
 	@echo "make seed-users      初始化门户用户与角色（本机 SQLite；可用 AI_EDU_*_PASSWORD 环境变量或 SEED_USERS_ARGS 传口令）"
@@ -25,6 +26,9 @@ check:
 
 test:
 	$(PYTHON) -m pytest
+
+backup-scripts-test:
+	bash tests/backup_crypto_test.sh
 
 replay:
 	$(PYTHON) -m packages.ai_edu.replay

@@ -5,30 +5,57 @@
 | 项目 | 方案 |
 | --- | --- |
 | 对象 | PostgreSQL 全库（`events`、`identities`、`signals`、`grade_results`、`exam_*`） |
-| 方式 | `pg_dump -Fc`（自定义格式，支持选择性恢复）→ sha256 校验 → `pg_restore --list` 可读性校验 |
+| 方式 | `pg_dump -Fc`（自定义格式，支持选择性恢复）→ `pg_restore --list` 可读性校验 → 可选 `age` 公钥加密 → 对最终文件生成 sha256 |
 | 频率 | 每日 02:15（cron）；迁移、大版本变更前手动额外执行一次 |
 | 异地 | `rclone copy` 到另一台机器/对象存储（`BACKUP_RCLONE_REMOTE`） |
 | 保留 | 本地 14 天；异地按对象存储生命周期策略 |
-| 监控 | `backup_last_success_timestamp_seconds` 写入 node-exporter textfile（须 644 权限，node-exporter 以 nobody 运行），超过 26 小时未更新触发 `BackupStale` |
+| 加密 | 真实试点设置 `BACKUP_ENCRYPTION=age`，最终文件为 `*.dump.age`；公钥 `BACKUP_AGE_RECIPIENT` 仅用于备份，私钥 `BACKUP_AGE_IDENTITY_FILE` 与备份分机/分目录离线保管 |
+| 监控 | `backup_last_success_timestamp_seconds`、`backup_size_bytes`、`backup_encrypted` 写入 node-exporter textfile（须 644 权限，node-exporter 以 nobody 运行），超过 26 小时未更新触发 `BackupStale` |
 | 目标 | RPO ≤ 24 小时，RTO ≤ 30 分钟 |
 | 演练 | 每月 1 日 03:00 自动执行 `drill.sh`，每学期至少 2 次人工演练并记录 |
 
 ## 2. 脚本
 
-- `deploy/backup/backup.sh`：备份 + 校验 + 异地复制 + 清理 + 输出指标
-- `deploy/backup/restore.sh`：从指定备份恢复到新库并输出 RTO
-- `deploy/backup/drill.sh`：恢复演练并生成 `reports/generated/restore-drill-<时间戳>.json`；`replay` 校验优先用主机 `python3`（需 `psycopg`），未安装时自动回退到 `ai-edu` 容器内执行，结果中 `replay_backend` 标明实际执行位置
+- `deploy/backup/backup.sh`：临时明文归档校验 → 可选 `age` 加密 → 原子发布 → 异地复制 → 清理 → 输出指标；失败时由 `EXIT` 清理明文临时文件
+- `deploy/backup/common.sh`：备份脚本共享的加密参数校验、解密与明文临时文件清理函数
+- `deploy/backup/restore.sh`：自动识别 `.dump` / `.dump.age`，校验最终归档后恢复到新库并输出 RTO
+- `deploy/backup/drill.sh`：自动识别并解密最新备份，校验 sha256，恢复演练并生成 `reports/generated/restore-drill-<时间戳>.json`；`replay` 校验优先用主机 `python3`（需 `psycopg`），未安装时自动回退到 `ai-edu` 容器内执行，结果中 `replay_backend` 标明实际执行位置，`encrypted` 标明演练归档是否加密
+
+### 2.1 真实试点启用加密备份
+
+`age` 使用公钥加密：备份机只保存公钥即可创建加密归档，恢复时必须拿到单独保管的私钥。首次配置示例：
+
+```bash
+sudo apt-get install -y age
+sudo mkdir -p /secure/ai-edu-pilot/keys /secure/ai-edu-pilot/raw
+sudo age-keygen -o /secure/ai-edu-pilot/keys/backup-age-identity.txt
+sudo chmod 600 /secure/ai-edu-pilot/keys/backup-age-identity.txt
+sudo age-keygen -y /secure/ai-edu-pilot/keys/backup-age-identity.txt
+```
+
+最后一条命令输出 `age1...` 公钥。把公钥写入备份服务的 `BACKUP_AGE_RECIPIENT`，并在备份任务中设置 `BACKUP_ENCRYPTION=age`；私钥不要放进 `/var/backups/ai-edu`、Git、网盘同步目录或每日备份服务的 `EnvironmentFile`。只在实际恢复/演练的管理会话里设置 `BACKUP_AGE_IDENTITY_FILE`。
+
+校验和记录的是最终 `.dump.age` 的 SHA-256 且只写文件名，因此把归档与 `.sha256` 一起取回到另一目录后仍可直接校验。备份成功后 `backup_encrypted 1` 表示已加密，`0` 表示仍为兼容的明文模式。
 
 ```bash
 # 备份
 DATABASE_URL='postgresql://ai_edu:<密码>@127.0.0.1:5432/ai_edu' \
 BACKUP_RCLONE_REMOTE='oss:ai-edu-backups' deploy/backup/backup.sh
 
-# 演练（自动选最新备份）
+# 真实试点：备份时启用 age（公钥可放服务环境变量）
+DATABASE_URL='postgresql://ai_edu:<密码>@127.0.0.1:5432/ai_edu' \
+GITEA_DATABASE_URL='postgresql://gitea:<密码>@127.0.0.1:5432/gitea' \
+BACKUP_ENCRYPTION=age BACKUP_AGE_RECIPIENT='age1<公钥>' \
+BACKUP_RCLONE_REMOTE='oss:ai-edu-backups' deploy/backup/backup.sh
+
+# 演练（自动识别最新明文/加密备份；真实试点加密归档需提供私钥）
 DATABASE_URL='postgresql://ai_edu:<密码>@127.0.0.1:5432/ai_edu' \
 BACKUP_DIR=/var/backups/ai-edu PGHOST=127.0.0.1 PGUSER=ai_edu PGPASSWORD='<密码>' \
+BACKUP_AGE_IDENTITY_FILE=/secure/ai-edu-pilot/keys/backup-age-identity.txt \
 deploy/backup/drill.sh
 ```
+
+脚本回归：`make backup-scripts-test`（或 WSL 中执行 `bash tests/backup_crypto_test.sh`）使用可控 stub 验证加密发布、校验和跨目录校验、自动解密恢复、演练 JSON、明文兼容和失败清理。
 
 ## 3. 演练记录表（每次演练复制一份到 `reports/`）
 
@@ -49,5 +76,6 @@ deploy/backup/drill.sh
 
 > 原始 JSON：`reports/generated/restore-drill-20261217165559.json`、`restore-drill-20261217165608.json`；汇总报告 `reports/generated/restore-drill-report-20261218.md`。
 > 时刻说明：同机临时库演练 RTO 只含建库 + `pg_restore`，不含真实故障切换步骤。
+> 上述历史演练发生在加入 `age` 选项前，报告中尚无 `encrypted` 字段；新脚本生成的报告会明确记录该字段。
 
 > 脚本输出的 JSON 已包含 `rto_seconds`、`rpo_seconds`、`rows_match`、`replay_consistent`，如实粘贴/引用即可，不改写实测数字。

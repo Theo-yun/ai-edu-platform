@@ -126,8 +126,8 @@ docker compose run --rm -v /var/backups/ai-edu:/var/backups/ai-edu -v /var/lib/a
 
 > 生产建议直接使用宿主机安装的 PostgreSQL 客户端或 `postgres:16` 镜像，并把 `/var/lib/ai-edu-backup` 挂到 node-exporter 的 textfile 目录（compose 已配置 `./data/backup-metrics`）。
 
-启用分库并配置 `GITEA_DATABASE_URL` 后，备份脚本会同时生成 `ai_edu_<时间>.dump` 与 `gitea_<时间>.dump`，分别做
-`pg_restore --list` 与 SHA-256 校验，并一起复制到异地。真实数据还必须启用加密备份，见 `docs/pilot-data-guide.md`。
+启用分库并配置 `GITEA_DATABASE_URL` 后，备份脚本会同时处理 `ai_edu_<时间>` 与 `gitea_<时间>` 两个归档，分别做
+`pg_restore --list` 与 SHA-256 校验，并一起复制到异地。默认 `BACKUP_ENCRYPTION=none` 保持旧部署兼容；真实数据必须按 `docs/backup-restore-drill.md` §2.1 设置 `BACKUP_ENCRYPTION=age`，把恢复私钥与备份分开保管。
 
 ## 3. k3s + Helm 部署
 
