@@ -1,5 +1,6 @@
 /* Node 自带的轻量前端核心回归：不依赖浏览器或第三方 npm 包。 */
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const store = new Map();
@@ -50,6 +51,13 @@ assert.equal(
   A.giteaUrl('class-2301/project-a', '/actions'),
   '/api/v1/repo-open/class-2301/project-a?path=%2Factions',
 );
+
+// 弹窗动画不能覆盖 translateX(-50%) 居中变换，否则右侧会超出视口。
+const appCss = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'assets', 'app.css'), 'utf8');
+const modalRule = appCss.match(/\.modal-panel\s*\{([\s\S]*?)\}/)?.[1] || '';
+assert.match(modalRule, /animation:\s*modalIn\b/);
+assert.doesNotMatch(modalRule, /animation:\s*fadeUp\b/);
+assert.match(appCss, /@keyframes modalIn\s*\{[\s\S]*?translate\(-50%,\s*6px\)[\s\S]*?translate\(-50%,\s*0\)/);
 
 (async () => {
   global.fetch = async () => { throw new TypeError('fetch failed'); };
