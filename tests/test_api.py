@@ -11,6 +11,7 @@ from conftest import WEBHOOK_SECRET, commit, push_payload, sign, workflow_run_pa
 
 from packages.adapters.gitea import GiteaAdapter
 from packages.ai_edu import auth as auth_service
+from packages.ai_edu.events import Event, ingest_events, utc_now
 from packages.ai_edu.server import create_server
 from packages.ai_edu.signals import materialize
 
@@ -450,11 +451,23 @@ def test_overview_events_repos_and_assessment_list(live):
         "failed": 0,
         "oldest_pending_seconds": None,
     }
-    # 模拟一次实时入库事件（occurred_at 与 ingested_at 对齐）后应有 1 个延迟样本
-    db.execute("UPDATE events SET occurred_at = ingested_at")
+    # 追加一次实时事件后应有 1 个延迟样本；事件表只允许追加，不能靠 UPDATE 造样本。
+    ingest_events(
+        db,
+        [
+            Event(
+                "commit.pushed",
+                "test",
+                utc_now(),
+                {"repo": "test/live-sample", "branch": "main", "commits": []},
+                source_ref="test:live-lag-sample",
+            )
+        ],
+    )
     code, text = _request(base + "/api/v1/ops", headers=admin)
     ops = json.loads(text)
-    assert ops["ingest_lag"]["samples"] == 1 and ops["ingest_lag"]["avg_seconds"] == 0.0
+    assert ops["ingest_lag"]["samples"] == 1
+    assert 0 <= ops["ingest_lag"]["avg_seconds"] < 1
 
     code, text = _request(base + "/api/v1/events?type=commit.pushed&account=alice@stu.edu.cn", headers=admin)
     assert code == 200
@@ -946,3 +959,23 @@ def test_audit_log_append_only_triggers(db):
     assert after == before
     row = db.query_one("SELECT detail FROM audit_log WHERE actor = ?", ["alice"])
     assert row["detail"] is None
+
+
+def test_event_store_append_only_triggers(db):
+    event = Event(
+        "commit.pushed",
+        "test",
+        utc_now(),
+        {"repo": "class-2301/project-a", "branch": "main", "commits": []},
+        source_ref="test:append-only",
+    )
+    assert ingest_events(db, [event]).inserted == 1
+    before = db.query_one("SELECT COUNT(*) AS n FROM events")["n"]
+    with pytest.raises(Exception, match="append-only"):
+        db.execute("UPDATE events SET actor_email = ? WHERE event_id = ?", ["tampered@example.com", event.event_id])
+    with pytest.raises(Exception, match="append-only"):
+        db.execute("DELETE FROM events WHERE event_id = ?", [event.event_id])
+    after = db.query_one("SELECT COUNT(*) AS n FROM events")["n"]
+    assert after == before
+    row = db.query_one("SELECT actor_email FROM events WHERE event_id = ?", [event.event_id])
+    assert row["actor_email"] is None

@@ -4,7 +4,7 @@
 "the query has 0 placeholders but 7 parameters were passed"。
 """
 
-from packages.ai_edu.db import Database
+from packages.ai_edu.db import POSTGRES_EVENT_GUARDS, Database
 
 
 class _FakeCursor:
@@ -40,3 +40,10 @@ def test_sqlite_connect_proxy_keeps_qmark():
     proxy = db._wrap(fake)
     proxy.execute("SELECT * FROM events WHERE seq > ?", (1,))
     assert fake.calls[0][0] == "SELECT * FROM events WHERE seq > ?"
+
+
+def test_postgres_event_store_guards_block_update_delete_and_truncate():
+    sql = "\n".join(POSTGRES_EVENT_GUARDS)
+    assert "BEFORE UPDATE OR DELETE ON events" in sql
+    assert "BEFORE TRUNCATE ON events" in sql
+    assert "events is append-only" in sql

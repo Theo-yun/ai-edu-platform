@@ -239,6 +239,23 @@ SQLITE_AUDIT_GUARDS = [
     """,
 ]
 
+SQLITE_EVENT_GUARDS = [
+    """
+    CREATE TRIGGER IF NOT EXISTS events_no_update
+    BEFORE UPDATE ON events
+    BEGIN
+        SELECT RAISE(ABORT, 'events is append-only');
+    END
+    """,
+    """
+    CREATE TRIGGER IF NOT EXISTS events_no_delete
+    BEFORE DELETE ON events
+    BEGIN
+        SELECT RAISE(ABORT, 'events is append-only');
+    END
+    """,
+]
+
 POSTGRES_AUDIT_GUARDS = [
     """
     CREATE OR REPLACE FUNCTION audit_log_append_only() RETURNS trigger AS $$
@@ -258,6 +275,28 @@ POSTGRES_AUDIT_GUARDS = [
     CREATE TRIGGER audit_log_no_truncate
     BEFORE TRUNCATE ON audit_log
     FOR EACH STATEMENT EXECUTE FUNCTION audit_log_append_only()
+    """,
+]
+
+POSTGRES_EVENT_GUARDS = [
+    """
+    CREATE OR REPLACE FUNCTION events_append_only() RETURNS trigger AS $$
+    BEGIN
+        RAISE EXCEPTION 'events is append-only';
+    END;
+    $$ LANGUAGE plpgsql
+    """,
+    "DROP TRIGGER IF EXISTS events_no_update_delete ON events",
+    """
+    CREATE TRIGGER events_no_update_delete
+    BEFORE UPDATE OR DELETE ON events
+    FOR EACH ROW EXECUTE FUNCTION events_append_only()
+    """,
+    "DROP TRIGGER IF EXISTS events_no_truncate ON events",
+    """
+    CREATE TRIGGER events_no_truncate
+    BEFORE TRUNCATE ON events
+    FOR EACH STATEMENT EXECUTE FUNCTION events_append_only()
     """,
 ]
 
@@ -343,7 +382,11 @@ class Database:
     # -- 初始化 -------------------------------------------------------------
     def init_schema(self) -> None:
         is_postgres = self.backend == "postgres"
-        ddl = (POSTGRES_DDL + POSTGRES_AUDIT_GUARDS) if is_postgres else (SQLITE_DDL + SQLITE_AUDIT_GUARDS)
+        ddl = (
+            POSTGRES_DDL + POSTGRES_AUDIT_GUARDS + POSTGRES_EVENT_GUARDS
+            if is_postgres
+            else SQLITE_DDL + SQLITE_AUDIT_GUARDS + SQLITE_EVENT_GUARDS
+        )
         with self.connect() as conn:
             for stmt in ddl:
                 conn.execute(stmt)
