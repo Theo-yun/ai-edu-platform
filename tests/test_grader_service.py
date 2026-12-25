@@ -177,6 +177,42 @@ def test_extract_archive_returns_repo_root_and_rejects_traversal(tmp_path):
         extract_archive(link.getvalue(), str(tmp_path / "link"))
 
 
+def test_extract_archive_rejects_excessive_uncompressed_size(tmp_path):
+    archive = make_archive({"a.txt": "hello", "b.txt": "world"})
+    with pytest.raises(ValueError, match="uncompressed size exceeds limit"):
+        extract_archive(archive, str(tmp_path / "oversize"), max_total_bytes=9)
+
+
+def test_extract_archive_rejects_excessive_member_count(tmp_path):
+    archive = make_archive({"a.txt": "a", "b.txt": "b"})
+    with pytest.raises(ValueError, match="too many members"):
+        extract_archive(archive, str(tmp_path / "many"), max_members=1)
+
+
+def test_extract_archive_rejects_duplicate_members(tmp_path):
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for content in (b"first", b"second"):
+            info = tarfile.TarInfo("repo/duplicate.txt")
+            info.size = len(content)
+            tar.addfile(info, io.BytesIO(content))
+    with pytest.raises(ValueError, match="duplicate tar member"):
+        extract_archive(buf.getvalue(), str(tmp_path / "duplicate"))
+
+
+def test_archive_limit_violation_is_undetermined(config, monkeypatch):
+    archive = make_archive({"tests/test_big.py": "x" * 100})
+    monkeypatch.setattr("packages.grader.service.MAX_EXTRACTED_BYTES", 10)
+    status, body = grade_request(
+        {"repo": "class-2301/project-a", "ref": "abc123"},
+        config,
+        fetcher=lambda r, f: archive,
+    )
+    assert status == 200
+    assert body["verdict"] == UNDETERMINED
+    assert body["env_reason"] == "source_extract_failed"
+
+
 def _http(url, method="GET", payload=None, headers=None):
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = urllib.request.Request(

@@ -37,6 +37,8 @@ from packages.grader.evaluator import Evaluation, evaluate_assignment
 REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 MAX_ARCHIVE_BYTES = 50 * 1024 * 1024
+MAX_EXTRACTED_BYTES = 200 * 1024 * 1024
+MAX_ARCHIVE_MEMBERS = 10_000
 MAX_BODY_BYTES = 64 * 1024
 
 # 沙箱工作目录只读挂载到 /workspace；pytest 缓存关闭，避免写只读目录失败
@@ -93,15 +95,41 @@ def fetch_gitea_archive(base_url: str, token: str, repo: str, ref: str, timeout:
     return data
 
 
-def _safe_members(tar: tarfile.TarFile, dest: Path):
-    """拒绝绝对路径、.. 穿越以及链接/设备文件，只允许普通文件与目录。"""
+def _safe_members(
+    tar: tarfile.TarFile,
+    dest: Path,
+    *,
+    max_members: int | None = None,
+    max_total_bytes: int | None = None,
+):
+    """校验归档成员，拒绝路径穿越、链接/设备文件、重复项与解压炸弹。"""
+    member_limit = MAX_ARCHIVE_MEMBERS if max_members is None else max_members
+    size_limit = MAX_EXTRACTED_BYTES if max_total_bytes is None else max_total_bytes
     base = dest.resolve()
-    for member in tar.getmembers():
+    seen: set[Path] = set()
+    total_bytes = 0
+    count = 0
+    # 逐个读取并在超过上限时立即停止，避免先 getmembers() 把海量头信息全部载入内存。
+    for member in tar:
+        count += 1
+        if count > member_limit:
+            raise ValueError(f"archive contains too many members (limit {member_limit})")
         target = (base / member.name).resolve()
         if target != base and base not in target.parents:
             raise ValueError(f"unsafe tar member: {member.name}")
         if member.issym() or member.islnk() or member.isdev() or member.isfifo():
             raise ValueError(f"unsupported tar member: {member.name}")
+        if target in seen:
+            raise ValueError(f"duplicate tar member: {member.name}")
+        seen.add(target)
+        if member.isfile():
+            if member.size < 0:
+                raise ValueError(f"invalid tar member size: {member.name}")
+            total_bytes += member.size
+            if total_bytes > size_limit:
+                raise ValueError(
+                    f"archive uncompressed size exceeds limit ({size_limit} bytes)"
+                )
         yield member
 
 
@@ -119,16 +147,30 @@ def _normalize_permissions(root: str) -> None:
             os.chmod(path, 0o755 if executable else 0o644)
 
 
-def extract_archive(data: bytes, dest: str) -> str:
+def extract_archive(
+    data: bytes,
+    dest: str,
+    *,
+    max_members: int | None = None,
+    max_total_bytes: int | None = None,
+) -> str:
     """安全解包 Gitea 归档，返回仓库内容根目录（归档通常带一层顶层目录）。"""
     dest_path = Path(dest)
     dest_path.mkdir(parents=True, exist_ok=True)
     os.chmod(dest_path, 0o755)
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
+        members = list(
+            _safe_members(
+                tar,
+                dest_path,
+                max_members=max_members,
+                max_total_bytes=max_total_bytes,
+            )
+        )
         if sys.version_info >= (3, 12):
-            tar.extractall(dest_path, members=_safe_members(tar, dest_path), filter="data")
+            tar.extractall(dest_path, members=members, filter="data")
         else:
-            tar.extractall(dest_path, members=_safe_members(tar, dest_path))
+            tar.extractall(dest_path, members=members)
     entries = list(dest_path.iterdir())
     if len(entries) == 1 and entries[0].is_dir():
         root = entries[0]
