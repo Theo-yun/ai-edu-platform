@@ -19,6 +19,24 @@ groups:
           summary: "HTTPS 探测失败: {{ $labels.instance }}"
           runbook: "docs/runbook.md#1-服务宕机"
 
+      - alert: GiteaProbeFailed
+        expr: probe_success{job="blackbox-http",instance="http://gitea:3000/api/healthz"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Gitea 健康探测失败"
+          runbook: "docs/runbook.md#1-服务宕机"
+
+      - alert: GraderProbeFailed
+        expr: probe_success{job="blackbox-http",instance="http://grader:8081/healthz"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "自动测评 grader 服务不可用"
+          runbook: "docs/runbook.md#1-服务宕机"
+
   - name: performance
     rules:
       - alert: ExamSubmitP95High
@@ -91,13 +109,42 @@ groups:
 
       - alert: ContainerDown
         expr: |
-          time() - max by (name) (container_last_seen{name=~".*ai-edu-(ai-edu|nginx|postgres).*"}) > 120
+          time() - max by (name) (container_last_seen{name=~".*ai-edu-(ai-edu|nginx|postgres|gitea|gitea-runner|grader|prometheus|alertmanager|grafana|optics-vlab).*"}) > 120
         for: 2m
         labels:
           severity: critical
         annotations:
           summary: "容器 {{ $labels.name }} 超过 2 分钟未上报 cAdvisor 指标"
           runbook: "docs/runbook.md#1-服务宕机"
+
+  - name: assessment
+    rules:
+      - alert: AssessmentQueueBacklog
+        expr: max(ai_edu_assessment_jobs{status="pending"}) > 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "自动测评等待队列超过 20 条"
+          runbook: "docs/runbook.md#5-性能劣化"
+
+      - alert: AssessmentOldestPendingHigh
+        expr: ai_edu_assessment_job_oldest_age_seconds > 300
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "最早等待的自动测评任务已积压超过 5 分钟"
+          runbook: "docs/runbook.md#5-性能劣化"
+
+      - alert: GraderDeadLetterPresent
+        expr: max(ai_edu_assessment_jobs{status="failed"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "自动测评队列存在失败死信任务"
+          runbook: "docs/runbook.md#5-性能劣化"
 
   - name: security
     rules:

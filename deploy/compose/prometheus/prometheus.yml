@@ -51,6 +51,8 @@ scrape_configs:
           # 考试题目接口需登录（RBAC 后返回 401），不适合作为匿名探活目标；改为经 Nginx 的 AI_EDU 就绪探针
           - https://nginx/ai-edu/readyz
           - https://nginx/vlab/
+          - http://gitea:3000/api/healthz
+          - http://grader:8081/healthz
     relabel_configs:
       - source_labels: [__address__]
         target_label: __param_target

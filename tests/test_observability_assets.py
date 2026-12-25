@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import yaml
+
 
 def test_overview_dashboard_exposes_assessment_queue_metrics() -> None:
     dashboard_path = Path(__file__).resolve().parents[1] / "deploy/compose/grafana/dashboards/ai-edu-overview.json"
@@ -22,3 +24,30 @@ def test_overview_dashboard_exposes_assessment_queue_metrics() -> None:
     assert "ai_edu_assessment_jobs" in expressions
     assert "ai_edu_assessment_job_oldest_age_seconds" in expressions
     assert "ai_edu_assessment_job_events_total" in expressions
+
+
+def test_prometheus_covers_grader_runner_gitea_and_assessment_queue() -> None:
+    root = Path(__file__).resolve().parents[1] / "deploy/compose/prometheus"
+    alerts_doc = yaml.safe_load((root / "alerts.yml").read_text(encoding="utf-8"))
+    rules = {
+        rule["alert"]: rule
+        for group in alerts_doc["groups"]
+        for rule in group["rules"]
+    }
+    for name in (
+        "GiteaProbeFailed",
+        "GraderProbeFailed",
+        "AssessmentQueueBacklog",
+        "AssessmentOldestPendingHigh",
+        "GraderDeadLetterPresent",
+    ):
+        assert name in rules and rules[name]["expr"]
+    container_expr = rules["ContainerDown"]["expr"]
+    for service in ("gitea", "gitea-runner", "grader", "prometheus", "grafana", "optics-vlab"):
+        assert service in container_expr
+
+    prometheus = yaml.safe_load((root / "prometheus.yml").read_text(encoding="utf-8"))
+    blackbox = next(job for job in prometheus["scrape_configs"] if job["job_name"] == "blackbox-http")
+    targets = set(blackbox["static_configs"][0]["targets"])
+    assert "http://gitea:3000/api/healthz" in targets
+    assert "http://grader:8081/healthz" in targets

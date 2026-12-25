@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **100 passed** |
+| 自动化测试 | `python -m pytest` | **101 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -82,6 +82,7 @@
 20. 弹窗定位修复：考试管理弹窗使用 `fixed + left:50% + translateX(-50%)` 居中，但通用 `fadeUp` 入场动画会覆盖 `transform`，导致弹窗左边缘落在屏幕中线、右半部分超出视口。新增专用 `modalIn` 动画，在起始和结束帧都保留 `translate(-50%, …)`；前端核心回归增加样式契约，WSL 实际返回的 `app.css` 已确认包含居中关键帧。
 21. 判分归档解压限额：判分服务保留压缩包 50 MB 上限，并新增解压后总大小 200 MB、成员数 10,000 上限；归档成员边读取边计数，超限立即停止，同时拒绝重复路径、链接和设备文件。超限或损坏统一归为 `UNDETERMINED / source_extract_failed`，不会记学生失败。专项测试覆盖总量超限、成员数超限、重复成员和 HTTP 判分兜底；WSL 备份到 `backups/opt01-grader-archive-20261225T120922Z` 后重建 grader，健康检查正常，主机侧 Engine 自测 5/5。
 22. 事件表只追加保护：除应用层只 INSERT 外，SQLite 新增 `events_no_update` / `events_no_delete` 触发器；PostgreSQL 新增 UPDATE/DELETE 行级触发器与 TRUNCATE 语句级触发器。测试实际尝试篡改 SQLite 事件，数据库返回 `events is append-only` 且行数、字段保持不变；原有依赖 UPDATE 造实时样本的测试已改为合法追加事件。WSL 先备份运行文件与 `pg_dump` 到 `backups/opt02-events-append-only-20261225T121200Z`，重建 AI_EDU 后真实 PostgreSQL 中 UPDATE、DELETE、TRUNCATE 均被拒绝，事件数保持 70→70；重建后 `demo_check.sh` 37/37。
+23. 关键监控补口：blackbox-http 新增 Gitea `/api/healthz` 与 grader `/healthz` 探测，新增 `GiteaProbeFailed`、`GraderProbeFailed`；`ContainerDown` 扩大到 AI_EDU、Nginx、PostgreSQL、Gitea、Runner、grader、Prometheus、Alertmanager、Grafana、optics-vlab；新增自动测评队列超过 20 条、最早等待超过 5 分钟、失败死信存在三项告警。WSL 先备份配置到 `backups/opt03-monitoring-alerts-20261225T121448Z`，`promtool` 校验 16 条规则通过，热加载后两个新探测均为 1，当前活动告警为空。
 
 ## 5. 明确未覆盖或不可外推的边界
 
