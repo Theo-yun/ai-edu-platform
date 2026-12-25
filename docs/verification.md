@@ -80,8 +80,8 @@
 18. 可观测性补口：Grafana「AI_EDU 平台总览」新增测评活动队列（pending/running/failed）、最早待处理任务等待秒数与 5 分钟队列事件面板；自动化契约测试校验指标表达式和面板 ID 唯一性。
 19. 仓库外链修复：实测门户当前 9 个仓库中，6 个真实托管仓库返回 302 并正常打开；`class-2301/project-a/b/c` 只在门户留有历史学习记录，Gitea 中已经删除或改名，原外链因此裸 404。新增 `GET /api/v1/repo-open/<owner>/<name>`：校验仓库在当前用户门户范围内、通过 Gitea API 区分“存在/确实不存在/临时未知”，仅允许跳往仓库、Actions 或提交页；不存在时返回中文说明页并引导回门户详情，校验故障时保持原直达兼容。真实 WSL 栈验证结果为 6 个正常跳转、3 个说明页、0 个异常；重建 AI_EDU 后 `demo_check.sh` **37/37**，证据见 `reports/pilot/repo-open-validation-20261223.json`。
 20. 弹窗定位修复：考试管理弹窗使用 `fixed + left:50% + translateX(-50%)` 居中，但通用 `fadeUp` 入场动画会覆盖 `transform`，导致弹窗左边缘落在屏幕中线、右半部分超出视口。新增专用 `modalIn` 动画，在起始和结束帧都保留 `translate(-50%, …)`；前端核心回归增加样式契约，WSL 实际返回的 `app.css` 已确认包含居中关键帧。
-21. 判分归档解压限额：判分服务保留压缩包 50 MB 上限，并新增解压后总大小 200 MB、成员数 10,000 上限；归档成员边读取边计数，超限立即停止，同时拒绝重复路径、链接和设备文件。超限或损坏统一归为 `UNDETERMINED / source_extract_failed`，不会记学生失败。专项测试覆盖总量超限、成员数超限、重复成员和 HTTP 判分兜底。
-22. 事件表只追加保护：除应用层只 INSERT 外，SQLite 新增 `events_no_update` / `events_no_delete` 触发器；PostgreSQL 新增 UPDATE/DELETE 行级触发器与 TRUNCATE 语句级触发器。测试实际尝试篡改 SQLite 事件，数据库返回 `events is append-only` 且行数、字段保持不变；原有依赖 UPDATE 造实时样本的测试已改为合法追加事件。
+21. 判分归档解压限额：判分服务保留压缩包 50 MB 上限，并新增解压后总大小 200 MB、成员数 10,000 上限；归档成员边读取边计数，超限立即停止，同时拒绝重复路径、链接和设备文件。超限或损坏统一归为 `UNDETERMINED / source_extract_failed`，不会记学生失败。专项测试覆盖总量超限、成员数超限、重复成员和 HTTP 判分兜底；WSL 备份到 `backups/opt01-grader-archive-20261225T120922Z` 后重建 grader，健康检查正常，主机侧 Engine 自测 5/5。
+22. 事件表只追加保护：除应用层只 INSERT 外，SQLite 新增 `events_no_update` / `events_no_delete` 触发器；PostgreSQL 新增 UPDATE/DELETE 行级触发器与 TRUNCATE 语句级触发器。测试实际尝试篡改 SQLite 事件，数据库返回 `events is append-only` 且行数、字段保持不变；原有依赖 UPDATE 造实时样本的测试已改为合法追加事件。WSL 先备份运行文件与 `pg_dump` 到 `backups/opt02-events-append-only-20261225T121200Z`，重建 AI_EDU 后真实 PostgreSQL 中 UPDATE、DELETE、TRUNCATE 均被拒绝，事件数保持 70→70；重建后 `demo_check.sh` 37/37。
 
 ## 5. 明确未覆盖或不可外推的边界
 
