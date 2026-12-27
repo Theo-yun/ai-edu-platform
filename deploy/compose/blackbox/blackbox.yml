@@ -4,7 +4,8 @@ modules:
     timeout: 5s
     http:
       preferred_ip_protocol: ip4
-      valid_status_codes: [200, 201, 404]
+      # 所有探活目标都必须返回明确的 200；404 往往意味着路径失效或路由缺失，不能算健康。
+      valid_status_codes: [200]
       tls_config:
         insecure_skip_verify: true
   https_tls:

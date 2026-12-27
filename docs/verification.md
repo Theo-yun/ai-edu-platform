@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **115 passed** |
+| 自动化测试 | `python -m pytest` | **117 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -93,6 +93,7 @@
 31. 作业 CI 内网化与门户状态联动：Python/C++ 模板仓库拉取改为直接访问内网 `http://gitea:3000`，构建产物改为本地校验与 SHA-256 记录，并用契约测试禁止任何 `http(s)://` 外部 Action。上报步骤优先读取仓库已配置的 `STUDENT_EMAIL` Secret，避免平台为修复流水线产生的管理员提交把判分结果归到空账号。交付备份 `backups/opt10-ci-artifacts-20261227-160019.tar.gz`、`backups/opt11-ci-report-identity-20261227-160222.tar.gz`；WSL 在线工作流备份到 `backups/opt10-ci-artifacts-20261227T080035Z`、`backups/opt11-ci-report-identity-20261227T080230Z`。真实运行 run 82 全部成功，新 `build_test` 归属 `theo`，自动判分 `ci-theo-project-a-f576f2737d15` 为 `PASS`；`hw-f7a6fa8f1c` 统计为 assigned=56 / submitted=1 / graded=1 / passed=1。
 32. 作业派发对象精确化：门户用户增加 `class_name`，新增 `GET /api/v1/assignments/audience` 返回在读班级和学生；作业支持“全体在读学生 / 按班级 / 指定学生多选”三种派发方式，`assignment_targets` 固化实际派发名单。学生只看到派给自己的已发布作业；教师提交、测评、通过人数均只统计派发名单；准备仓库默认也只处理该名单。旧作业升级时按原全体学生补齐，不改变历史口径。WSL 部署前备份源码和 PostgreSQL 到 `backups/opt12-assignment-audience-20261227T081855Z`；现有 55 个演示学生归入 `2301班`，`theo` 保留为 `未分班`。运行态实测班级派发 assigned=55，指定 `theo` 后 assigned=1、target_accounts=`["theo"]`；临时验证作业已清理，部署后 `demo_check.sh` **37/37**。
 33. 用户班级归属选择器：用户管理接口返回带人数的现有班级；新建用户、编辑用户、实名开通统一改为“未分班 / 选择已有班级 / 新增班级”控件，新增班级时才显示名称输入框，避免手工输入造成班级名称分裂。静态资源增加 `20261227-class-picker` 查询版本，部署后浏览器无需依赖旧缓存。运行态已确认门户首页返回新版本标识且 `views.js` 包含班级选择器和新增班级输入；专项接口、Node 前端回归、Ruff 通过。
+34. 监控判定逻辑加固：blackbox HTTP 探针只接受 200，实测访问不存在路径的 `probe_success=0`；通用 `HttpProbeFailed` 排除 Gitea/grader，由专属规则负责，消除重复告警；`ContainerMemoryHigh` 在设置限额时按 90% 判断，未设限额时按单容器占用主机内存 25% 兜底；新增主机内存/CPU 饱和、监控目标离线和备份指标缺失四项规则；`ContainerDown` 覆盖 alert-relay/Loki/Promtail，并仅在 cAdvisor 正常时判断，避免 cAdvisor 故障造成连带误报；Grafana 可用率改为汇总 metrics 与 probe 目标，事件面板改称“本次启动新入库事件数”。WSL 备份到 `backups/opt14-monitoring-logic-20261227T163730Z`；`promtool` 与 blackbox 配置自检通过，热加载后 11/11 抓取目标正常、20/20 规则健康、0 条活动告警。
 
 ## 5. 明确未覆盖或不可外推的边界
 

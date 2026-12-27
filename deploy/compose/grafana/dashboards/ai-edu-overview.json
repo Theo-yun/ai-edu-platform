@@ -11,11 +11,11 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "服务可用率（近 30 天）",
+      "title": "监控目标可用率（近 30 天）",
       "gridPos": { "x": 0, "y": 0, "w": 6, "h": 5 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [
-        { "refId": "A", "expr": "avg(avg_over_time(up{job=~\"ai-edu|optics-vlab\"}[30d])) * 100" }
+        { "refId": "A", "expr": "avg(avg_over_time({__name__=~\"up|probe_success\",job=~\"prometheus|ai-edu|optics-vlab|node|cadvisor|blackbox-http|blackbox-tls\"}[30d])) * 100" }
       ],
       "fieldConfig": {
         "defaults": {
@@ -48,7 +48,7 @@
     {
       "id": 3,
       "type": "stat",
-      "title": "在库事件数（按类型）",
+      "title": "本次启动新入库事件数（按类型）",
       "gridPos": { "x": 12, "y": 0, "w": 6, "h": 5 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
       "targets": [

@@ -11,7 +11,11 @@ groups:
           runbook: "docs/runbook.md#1-服务宕机"
 
       - alert: HttpProbeFailed
-        expr: probe_success{job="blackbox-http"} == 0
+        expr: |
+          probe_success{
+            job="blackbox-http",
+            instance!~"http://gitea:3000/api/healthz|http://grader:8081/healthz"
+          } == 0
         for: 2m
         labels:
           severity: critical
@@ -71,6 +75,26 @@ groups:
         annotations:
           summary: "Webhook 签名校验失败次数异常，可能密钥不一致或遭受伪造请求"
 
+      - alert: HostMemoryPressure
+        expr: |
+          (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) > 0.9
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "主机可用内存低于 10%"
+          runbook: "docs/runbook.md#5-性能劣化"
+
+      - alert: HostCPUSaturation
+        expr: |
+          (1 - avg(rate(node_cpu_seconds_total{mode="idle"}[5m]))) > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "主机 CPU 连续 10 分钟使用率超过 90%"
+          runbook: "docs/runbook.md#5-性能劣化"
+
   - name: capacity
     rules:
       - alert: DiskSpaceLow
@@ -97,24 +121,42 @@ groups:
     rules:
       - alert: ContainerMemoryHigh
         expr: |
-          container_memory_working_set_bytes{name!=""}
-          /
-          (container_spec_memory_limit_bytes{name!=""} > 0) > 0.9
+          (
+            container_memory_working_set_bytes{name!=""}
+            /
+            (container_spec_memory_limit_bytes{name!=""} > 0) > 0.9
+          )
+          or
+          (
+            (
+              container_memory_working_set_bytes{name!=""}
+              /
+              scalar(max(node_memory_MemTotal_bytes)) > 0.25
+            )
+            and on(name) (container_spec_memory_limit_bytes{name!=""} <= 0)
+          )
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "容器 {{ $labels.name }} 内存使用超过限额的 90%"
+          summary: "容器 {{ $labels.name }} 内存超过限额 90%，或未设限额时单容器占用主机内存 25% 以上"
           runbook: "docs/runbook.md#5-性能劣化"
 
       - alert: ContainerDown
         expr: |
-          time() - max by (name) (container_last_seen{name=~".*ai-edu-(ai-edu|nginx|postgres|gitea|gitea-runner|grader|prometheus|alertmanager|grafana|optics-vlab).*"}) > 120
+          (
+            time() - max by (name) (
+              container_last_seen{
+                name=~".*ai-edu-(ai-edu|nginx|postgres|gitea|gitea-runner|grader|prometheus|alertmanager|grafana|optics-vlab|alert-relay|loki|promtail).*"
+              }
+            ) > 120
+          )
+          and on() (min(up{job="cadvisor"}) == 1)
         for: 2m
         labels:
           severity: critical
         annotations:
-          summary: "容器 {{ $labels.name }} 超过 2 分钟未上报 cAdvisor 指标"
+          summary: "容器 {{ $labels.name }} 超过 2 分钟未上报 cAdvisor 指标（cAdvisor 正常时）"
           runbook: "docs/runbook.md#1-服务宕机"
 
   - name: assessment
@@ -157,6 +199,18 @@ groups:
           summary: "HTTPS 证书将在 14 天内过期"
           runbook: "docs/runbook.md#4-证书过期"
 
+  - name: monitoring
+    rules:
+      - alert: MonitoringTargetDown
+        expr: |
+          up{job=~"prometheus|node|cadvisor|blackbox-http|blackbox-tls"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "监控链路目标 {{ $labels.job }} 无法抓取，主机/容器指标或主动探测可能已经失真"
+          runbook: "docs/runbook.md#1-服务宕机"
+
   - name: backup
     rules:
       - alert: BackupStale
@@ -166,4 +220,13 @@ groups:
           severity: critical
         annotations:
           summary: "距离上次数据库备份成功已超过 26 小时"
+          runbook: "docs/runbook.md#3-数据库损坏恢复"
+
+      - alert: BackupMetricMissing
+        expr: absent(backup_last_success_timestamp_seconds)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "找不到最近备份成功指标，备份任务可能从未成功或 textfile 指标链路中断"
           runbook: "docs/runbook.md#3-数据库损坏恢复"

@@ -21,8 +21,8 @@ kubectl -n ai-edu logs deploy/ai-edu --tail=200 --since=10m
 kubectl -n ai-edu rollout history deploy/ai-edu
 ```
 
-对应告警：`ServiceDown`、`HttpProbeFailed`、`ExamSubmitP95High`、`Http5xxRateHigh`、`WebhookSignatureFailures`、
-`DiskSpaceLow/Critical`、`BackupStale`、`TLSCertExpiringSoon`（定义在 `deploy/compose/prometheus/alerts.yml` 与 Helm `prometheusrule.yaml`）。
+对应告警：`ServiceDown`、`HttpProbeFailed`、`GiteaProbeFailed`、`GraderProbeFailed`、`MonitoringTargetDown`、`ExamSubmitP95High`、`Http5xxRateHigh`、`HostCPUSaturation`、`HostMemoryPressure`、
+`DiskSpaceLow/Critical`、`ContainerMemoryHigh`、`ContainerDown`、`BackupStale`、`BackupMetricMissing`、`TLSCertExpiringSoon`（Compose 定义在 `deploy/compose/prometheus/alerts.yml`；Helm 提供 AI_EDU 专用子集）。
 
 ---
 
@@ -127,7 +127,7 @@ curl -fsS https://<host>/healthz
 ## 3. 数据库损坏恢复
 
 **触发场景**：PostgreSQL 数据目录损坏、误删表/数据、磁盘故障后重建。**目标**：RPO ≤24 小时，RTO ≤30 分钟。
-**告警**：`BackupStale`（超过 26 小时无成功备份）。
+**告警**：`BackupStale`（超过 26 小时无成功备份）或 `BackupMetricMissing`（最近备份成功指标完全缺失）。
 
 ### 3.1 确认损坏范围
 

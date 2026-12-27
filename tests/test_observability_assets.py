@@ -51,3 +51,49 @@ def test_prometheus_covers_grader_runner_gitea_and_assessment_queue() -> None:
     targets = set(blackbox["static_configs"][0]["targets"])
     assert "http://gitea:3000/api/healthz" in targets
     assert "http://grader:8081/healthz" in targets
+
+
+def test_probe_and_alert_rules_do_not_have_silent_or_duplicate_failure_modes() -> None:
+    root = Path(__file__).resolve().parents[1] / "deploy/compose"
+    blackbox = yaml.safe_load((root / "blackbox/blackbox.yml").read_text(encoding="utf-8"))
+    assert blackbox["modules"]["http_2xx"]["http"]["valid_status_codes"] == [200]
+
+    alerts_doc = yaml.safe_load((root / "prometheus/alerts.yml").read_text(encoding="utf-8"))
+    rules = {
+        rule["alert"]: rule
+        for group in alerts_doc["groups"]
+        for rule in group["rules"]
+    }
+    generic_probe = rules["HttpProbeFailed"]["expr"]
+    assert "gitea:3000/api/healthz" in generic_probe
+    assert "grader:8081/healthz" in generic_probe
+    assert "instance!~" in generic_probe
+
+    memory = rules["ContainerMemoryHigh"]["expr"]
+    assert "container_spec_memory_limit_bytes" in memory
+    assert "node_memory_MemTotal_bytes" in memory
+    assert "<= 0" in memory
+
+    container_down = rules["ContainerDown"]["expr"]
+    for service in ("alert-relay", "loki", "promtail"):
+        assert service in container_down
+    assert 'min(up{job="cadvisor"}) == 1' in container_down
+
+    assert "absent(backup_last_success_timestamp_seconds)" in rules["BackupMetricMissing"]["expr"]
+    assert rules["BackupMetricMissing"]["labels"]["severity"] == "critical"
+    assert "blackbox-http" in rules["MonitoringTargetDown"]["expr"]
+    assert "HostMemoryPressure" in rules and "HostCPUSaturation" in rules
+
+
+def test_overview_availability_uses_metrics_and_probe_targets_and_labels_event_counter_honestly() -> None:
+    root = Path(__file__).resolve().parents[1]
+    dashboard = json.loads(
+        (root / "deploy/compose/grafana/dashboards/ai-edu-overview.json").read_text(encoding="utf-8")
+    )
+    panels = {panel["id"]: panel for panel in dashboard["panels"]}
+    availability = panels[1]
+    assert "监控目标可用率" in availability["title"]
+    expr = availability["targets"][0]["expr"]
+    assert 'job=~"prometheus|ai-edu|optics-vlab|node|cadvisor|blackbox-http|blackbox-tls"' in expr
+    assert "probe_success" in expr
+    assert "本次启动新入库事件数" in panels[3]["title"]
