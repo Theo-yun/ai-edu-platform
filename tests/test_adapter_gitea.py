@@ -6,6 +6,7 @@ import urllib.error
 from conftest import WEBHOOK_SECRET, commit, post_webhook, push_payload, workflow_run_payload
 
 from packages.adapters.gitea import GiteaAdapter, GiteaClient
+from packages.ai_edu.events import EVENT_COMMIT_PUSHED, Event, ingest_events
 from packages.ai_edu.signals import materialize
 
 
@@ -228,3 +229,48 @@ def test_gitea_adapter_resolves_only_configured_domain_noreply_email(db, monkeyp
     spoof_events = adapter.to_events("push", spoof, "delivery-spoof")
     assert spoof_events[0].payload["commits"][0]["author_email"] == "theo@noreply.evil.example"
     assert requested == ["/api/v1/users/theo"]
+
+
+def test_backfill_appends_corrective_event_for_historical_noreply(db):
+    class FakeClient:
+        def list_commits(self, owner, repo, since=None, max_pages=3):
+            return [
+                {
+                    "id": "corrective-sha",
+                    "message": "feat: web edit",
+                    "author": {"email": "theo@noreply.git.class2301.edu.cn", "name": "闫雲箫"},
+                    "timestamp": "2026-12-27T07:40:45Z",
+                    "stats": {"additions": 1, "deletions": 0, "total": 1},
+                }
+            ]
+
+        def list_action_runs(self, owner, repo, max_pages=3):
+            return []
+
+    repo = "theo/project-a"
+    db.execute(
+        "INSERT INTO identities (email, account, student_no, display_name) VALUES (?, ?, ?, ?)",
+        ["hcyyyx1990027@gmail.com", "theo", "3238921110", "闫雲箫"],
+    )
+    old_commit = {"sha": "corrective-sha", "author_email": "theo@noreply.git.class2301.edu.cn"}
+    ingest_events(
+        db,
+        [
+            Event(
+                EVENT_COMMIT_PUSHED,
+                "gitea",
+                "2026-12-27T07:40:45Z",
+                {"repo": repo, "branch": "main", "commits": [old_commit]},
+                source_ref=f"{repo}:commit:corrective-sha",
+            )
+        ],
+    )
+    adapter = GiteaAdapter(db)
+    adapter._resolve_noreply_email = lambda email: "hcyyyx1990027@gmail.com"
+    result = adapter.backfill(FakeClient(), "theo", "project-a")
+    assert result.inserted == 1
+    rows = db.query("SELECT payload FROM events ORDER BY seq")
+    assert len(rows) == 2
+    assert "hcyyyx1990027@gmail.com" in rows[-1]["payload"]
+    signals = db.query("SELECT account, signal_type FROM signals WHERE repo = ?", [repo])
+    assert signals == [{"account": "theo", "signal_type": "code_commit"}]

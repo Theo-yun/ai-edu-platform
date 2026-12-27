@@ -355,9 +355,15 @@ class GiteaAdapter:
         full_name = f"{owner}/{repo}"
         for commit in client.list_commits(owner, repo, since=since, max_pages=max_pages):
             normalized = _normalize_commit(commit)
-            normalized["author_email"] = self._resolve_noreply_email(normalized["author_email"])
+            raw_email = normalized["author_email"]
+            resolved_email = self._resolve_noreply_email(raw_email)
+            normalized["author_email"] = resolved_email
             if not normalized["sha"]:
                 continue
+            # 历史 noreply 事件不可改写；追加一条使用真实邮箱的纠正事件，核心按同一 signal_id 幂等。
+            source_ref = f"{full_name}:commit:{normalized['sha']}"
+            if resolved_email and resolved_email != raw_email:
+                source_ref += f":email:{resolved_email}"
             events.append(
                 Event(
                     event_type=EVENT_COMMIT_PUSHED,
@@ -365,7 +371,7 @@ class GiteaAdapter:
                     occurred_at=normalized["timestamp"],
                     actor_email=normalized["author_email"],
                     payload={"repo": full_name, "branch": "", "commits": [normalized], "delivery_id": "api-backfill"},
-                    source_ref=f"{full_name}:commit:{normalized['sha']}",
+                    source_ref=source_ref,
                 )
             )
         for run in client.list_action_runs(owner, repo, max_pages=max_pages):
