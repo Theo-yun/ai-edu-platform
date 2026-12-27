@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from .assignments import list_assignments, save_assignment
+from .assignments import list_assignments, prepare_assignment_repos, save_assignment
 from .auth import (
     AUDIT_ACTION_LABELS,
     admin_reset_password,
@@ -151,6 +151,7 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/assessments/(?P<assessment_id>[A-Za-z0-9._\-]+)$"), "/api/v1/assessments/{assessment_id}", "get_assessment"),
     ("GET", re.compile(r"^/api/v1/assignments$"), "/api/v1/assignments", "assignments_list"),
     ("POST", re.compile(r"^/api/v1/assignments$"), "/api/v1/assignments", "assignment_save"),
+    ("POST", re.compile(r"^/api/v1/assignments/(?P<assignment_id>[A-Za-z0-9._\-]+)/repos$"), "/api/v1/assignments/{assignment_id}/repos", "assignment_prepare_repos"),
     ("GET", re.compile(r"^/api/v1/exams/?$"), "/api/v1/exams", "exams_list"),
     ("GET", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/attempts/current$"), "/api/v1/exams/{exam_id}/attempts/current", "exam_attempt_current"),
     ("POST", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/attempts$"), "/api/v1/exams/{exam_id}/attempts", "exam_attempt_start"),
@@ -211,6 +212,7 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "get_assessment": ("assessments.read",),
     "assignments_list": ("assignments.read",),
     "assignment_save": ("assignments.manage",),
+    "assignment_prepare_repos": ("assignments.manage",),
     "exam_questions": ("exams.read",),
     "exam_submit": ("exams.submit",),
     "exams_list": ("exams.read",),
@@ -537,6 +539,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/v1/accounts/{account}",
                     "/api/v1/assessments",
                     "/api/v1/assignments",
+                    "/api/v1/assignments/{assignment_id}/repos",
                     "/api/v1/exams/{id}/questions",
                     "/api/v1/exams/{id}/submit",
                     "/api/v1/users",
@@ -736,8 +739,17 @@ class Handler(BaseHTTPRequestHandler):
     def handle_repo_open(self, owner: str, name: str, query) -> int:
         """经门户校验后再打开代码托管，避免历史数据中的已删除仓库跳到裸 404。"""
         full_name = f"{owner}/{name}"
-        visible = list_repos(self.db, account=self._scoped_account(None))
-        if not any(item.get("repo") == full_name for item in visible):
+        visible_repos = {
+            str(item.get("repo"))
+            for item in list_repos(self.db, account=self._scoped_account(None))
+        }
+        if self.current_user and self.current_user.get("role") == "student":
+            visible_repos.update(
+                str(item["target_repo"])
+                for item in list_assignments(self.db, self.current_user)
+                if item.get("target_repo")
+            )
+        if full_name not in visible_repos:
             raise NotFound(f"repo {full_name} not found")
 
         suffix = (query.get("path") or [""])[0]
@@ -812,6 +824,29 @@ class Handler(BaseHTTPRequestHandler):
             },
         )
         self._json(200, record)
+        return 200
+
+    def handle_assignment_prepare_repos(self, assignment_id: str, query) -> int:
+        payload = self._read_json()
+        accounts = payload.get("accounts")
+        if accounts is not None and not isinstance(accounts, list):
+            raise BadRequest("accounts 必须为账号数组")
+        result = prepare_assignment_repos(
+            self.db,
+            assignment_id,
+            self._adapter(),
+            accounts=accounts,
+        )
+        audit(
+            self.db,
+            "assignment.prepare",
+            actor=self.current_user["username"],
+            role=self.current_user["role"],
+            target=assignment_id,
+            ip=self._client_ip(),
+            detail=result["summary"],
+        )
+        self._json(200, result)
         return 200
 
     def handle_signals(self, query) -> int:

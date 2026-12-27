@@ -71,6 +71,8 @@ assert.match(viewsJs, /实名开通/);
 assert.match(viewsJs, /\/api\/v1\/assignments/);
 assert.match(viewsJs, /派发新作业/);
 assert.match(viewsJs, /我的作业/);
+assert.match(viewsJs, /准备学生仓库/);
+assert.match(viewsJs, /\/repos`, \{ method: 'POST'/);
 
 (async () => {
   global.fetch = async () => { throw new TypeError('fetch failed'); };

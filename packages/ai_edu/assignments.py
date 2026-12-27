@@ -220,3 +220,47 @@ def save_assignment(
     item = _assignment_dict(row, now)
     item["stats"] = _staff_stats(db, row)
     return item
+
+
+def prepare_assignment_repos(
+    db: Database,
+    assignment_id: str,
+    adapter: Any,
+    *,
+    accounts: list[str] | None = None,
+) -> dict[str, Any]:
+    """为指定或全部在读学生准备作业目标仓库，缺少时从课程模板生成。"""
+    assignment_id = str(assignment_id or "").strip()
+    row = db.query_one("SELECT * FROM assignments WHERE assignment_id = ?", [assignment_id])
+    if not row:
+        raise BadRequest("作业不存在")
+    roster = _student_roster(db)
+    if accounts is None or not accounts:
+        targets = roster
+    else:
+        targets = list(dict.fromkeys(str(account or "").strip().lower() for account in accounts if account))
+        invalid = [account for account in targets if account not in roster]
+        if invalid:
+            raise BadRequest("以下账号不是在读学生：" + ", ".join(invalid))
+        if not targets:
+            raise BadRequest("至少指定一个学生账号")
+    description = f"{row['title']} · 课程作业仓库"
+    results: list[dict[str, str]] = []
+    for account in targets:
+        result = adapter.ensure_assignment_repo(
+            account,
+            str(row["repo_name"]),
+            str(row.get("language") or "python"),
+            description,
+        )
+        results.append({"account": account, "repo": f"{account}/{row['repo_name']}", **result})
+    summary = {
+        status: sum(1 for item in results if item.get("status") == status)
+        for status in ("created", "existing", "skipped", "failed")
+    }
+    return {
+        "assignment_id": assignment_id,
+        "repo_name": row["repo_name"],
+        "summary": summary,
+        "results": results,
+    }

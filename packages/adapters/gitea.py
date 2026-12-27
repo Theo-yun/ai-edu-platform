@@ -256,6 +256,36 @@ class GiteaAdapter:
         except Exception as exc:  # noqa: BLE001 开户接口必须返回可重试状态，不能泄露凭据
             return {"status": "failed", "message": f"Gitea 开户失败：{type(exc).__name__}"}
 
+    def ensure_assignment_repo(
+        self,
+        owner: str,
+        repo: str,
+        language: str,
+        description: str,
+    ) -> dict[str, str]:
+        """确保学生目标仓库存在；缺少时从对应语言模板生成。"""
+        base_url = os.environ.get("GITEA_BASE_URL", "").strip()
+        token = os.environ.get("GITEA_ADMIN_TOKEN", "").strip()
+        if not base_url or not token:
+            return {"status": "skipped", "message": "未配置 GITEA_ADMIN_TOKEN"}
+        client = GiteaClient(base_url, token, timeout=15.0)
+        try:
+            exists = client.repo_exists(owner, repo)
+            if exists is True:
+                return {"status": "existing", "message": f"{owner}/{repo} 已存在"}
+            if exists is None:
+                return {"status": "failed", "message": "无法确认仓库状态，可能是令牌权限不足或 Gitea 不可达"}
+            template = "template-cpp" if language == "cpp" else "template-python"
+            return client.generate_repo_from_template(
+                "class-2301",
+                template,
+                owner,
+                repo,
+                description[:200] or "课程作业仓库",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return {"status": "failed", "message": f"准备仓库失败：{type(exc).__name__}"}
+
     # -- REST API 回补 ------------------------------------------------------
     def backfill(self, client: "GiteaClient", owner: str, repo: str, since: str | None = None, max_pages: int = 3) -> IngestResult:
         events: list[Event] = []
@@ -378,6 +408,50 @@ class GiteaClient:
             return {
                 "status": "failed",
                 "message": f"Gitea 开户失败（HTTP {exc.code}）",
+            }
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return {"status": "failed", "message": f"Gitea 暂不可达：{type(exc).__name__}"}
+        return {"status": "failed", "message": "Gitea 未返回预期响应"}
+
+    def generate_repo_from_template(
+        self,
+        template_owner: str,
+        template_repo: str,
+        owner: str,
+        repo: str,
+        description: str,
+    ) -> dict[str, str]:
+        payload = {
+            "owner": owner,
+            "name": repo,
+            "private": False,
+            "description": description,
+            "git_content": True,
+            "git_hooks": False,
+            "topics": False,
+            "git_label": False,
+            "webhook": False,
+            "avatar": False,
+        }
+        request = urllib.request.Request(
+            f"{self.base_url}/api/v1/repos/{template_owner}/{template_repo}/generate",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"token {self.token}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                response.read()
+                if response.status in (200, 201):
+                    return {"status": "created", "message": f"已生成 {owner}/{repo}"}
+        except urllib.error.HTTPError as exc:
+            return {
+                "status": "failed",
+                "message": f"Gitea 拒绝生成仓库（HTTP {exc.code}）",
             }
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             return {"status": "failed", "message": f"Gitea 暂不可达：{type(exc).__name__}"}

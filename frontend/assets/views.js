@@ -968,6 +968,51 @@
     setTimeout(() => document.getElementById('as-title').focus(), 30);
   }
 
+  function openPrepareReposModal(assignment, onDone) {
+    A.modal.open(`
+      <form id="prepare-repos-form" class="modal-form" autocomplete="off" novalidate>
+        <div class="modal-form-head">
+          <span class="card-icon">${icon('repo')}</span>
+          <div><h3>准备学生作业仓库 · ${esc(assignment.title)}</h3><p class="muted small">缺少目标仓库时从课程 ${assignment.language === 'cpp' ? 'C++' : 'Python'} 模板生成；已有仓库不会覆盖。仓库名：${esc(assignment.repo_name)}</p></div>
+        </div>
+        <div class="form-field">
+          <label for="pr-accounts">指定学生账号（可选）</label>
+          <input id="pr-accounts" type="text" placeholder="例如 theo；多个账号用逗号分隔；留空则为全部在读学生">
+          <span class="field-hint">${icon('info')}<span>只会创建 / 检查“学生账号 / ${esc(assignment.repo_name)}”，已有仓库保持不变。首次建议先填写一个账号验证。</span></span>
+        </div>
+        <div id="pr-error" class="auth-error" role="alert" hidden></div>
+        <div class="confirm-actions"><button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" id="pr-submit" type="submit">准备仓库</button></div>
+      </form>`, { className: 'modal-md' });
+    const form = document.getElementById('prepare-repos-form');
+    const errBox = document.getElementById('pr-error');
+    const submit = document.getElementById('pr-submit');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const raw = document.getElementById('pr-accounts').value.trim();
+      const accounts = raw ? raw.split(/[,，\s]+/).map((item) => item.trim().toLowerCase()).filter(Boolean) : undefined;
+      errBox.hidden = true;
+      submit.disabled = true;
+      submit.textContent = '正在准备…';
+      try {
+        const result = await A.api(`/api/v1/assignments/${encodeURIComponent(assignment.assignment_id)}/repos`, { method: 'POST', body: accounts ? { accounts } : {} });
+        A.modal.close();
+        const s = result.summary || {};
+        A.toast(`仓库准备完成：新建 ${s.created || 0}，已存在 ${s.existing || 0}，跳过 ${s.skipped || 0}，失败 ${s.failed || 0}`, s.failed ? 'error' : 'ok');
+        if (s.failed) {
+          const failed = (result.results || []).filter((item) => item.status === 'failed');
+          A.modal.open(`<div class="modal-form"><div class="modal-form-head"><span class="card-icon">${icon('alert')}</span><div><h3>部分仓库准备失败</h3><p class="muted small">以下学生仓库未生成，请检查其 Gitea 账号或令牌范围。</p></div></div><div class="readonly-note">${failed.map((item) => `<div><strong class="mono">${esc(item.repo)}</strong>：${esc(item.message || '失败')}</div>`).join('')}</div><div class="confirm-actions"><button class="btn btn-primary" type="button" data-modal-close>关闭</button></div></div>`, { className: 'modal-md' });
+        }
+        if (onDone) onDone();
+      } catch (err) {
+        errBox.hidden = false;
+        errBox.textContent = err.message || '准备仓库失败';
+        submit.disabled = false;
+        submit.textContent = '准备仓库';
+      }
+    });
+    setTimeout(() => document.getElementById('pr-accounts').focus(), 30);
+  }
+
   views.repos = {
     async render(root, ctx) {
       const [repoData, signalData, assignmentData] = await Promise.all([
@@ -998,7 +1043,7 @@
           <p class="muted small">${esc(a.description || '暂无作业说明')}</p>
           <div class="repo-stats"><div><strong>${stats.submitted || 0}/${stats.assigned || 0}</strong><span>已提交</span></div><div><strong>${stats.graded || 0}</strong><span>已测评</span></div><div><strong>${stats.passed || 0}</strong><span>通过</span></div></div>
           <div class="cell-sub">学生仓库：本人账号 / ${esc(a.repo_name)} · 截止 ${esc(A.fmtFull(a.due_at))}</div>
-          <div class="repo-links"><button class="btn btn-soft btn-sm" type="button" data-assignment-edit="${esc(a.assignment_id)}">${icon('edit')}编辑作业</button></div>
+          <div class="repo-links"><button class="btn btn-ghost btn-sm" type="button" data-assignment-repos="${esc(a.assignment_id)}">${icon('repo')}准备学生仓库</button><button class="btn btn-soft btn-sm" type="button" data-assignment-edit="${esc(a.assignment_id)}">${icon('edit')}编辑作业</button></div>
         </article>`;
       }).join('');
       const ciList = signals.filter((s) => s.signal_type === 'build_test').slice(0, 8);
@@ -1122,6 +1167,12 @@
         btn.addEventListener('click', () => {
           const item = assignments.find((a) => a.assignment_id === btn.dataset.assignmentEdit);
           if (item) openAssignmentModal(item, () => A.reload({ preserveScroll: true }));
+        });
+      });
+      root.querySelectorAll('[data-assignment-repos]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = assignments.find((a) => a.assignment_id === btn.dataset.assignmentRepos);
+          if (item) openPrepareReposModal(item, () => A.reload({ preserveScroll: true }));
         });
       });
     },

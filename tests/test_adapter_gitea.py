@@ -117,3 +117,38 @@ def test_gitea_provision_account_is_skipped_without_admin_token(db, monkeypatch)
     result = GiteaAdapter(db).provision_account("newuser", "newuser@stu.edu.cn", "新用户", "Init@2026pass")
     assert result["status"] == "skipped"
     assert "GITEA_ADMIN_TOKEN" in result["message"]
+
+
+def test_gitea_generate_assignment_repo_uses_language_template(monkeypatch):
+    captured = {}
+
+    class Response:
+        status = 201
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(request, timeout):
+        captured["request"] = request
+        return Response()
+
+    monkeypatch.setattr("packages.adapters.gitea.urllib.request.urlopen", fake_urlopen)
+    client = GiteaClient("http://gitea.invalid", "repo-admin-token")
+    result = client.generate_repo_from_template(
+        "class-2301",
+        "template-cpp",
+        "theo",
+        "project-a",
+        "函数作业",
+    )
+    assert result["status"] == "created"
+    assert captured["request"].full_url.endswith("/api/v1/repos/class-2301/template-cpp/generate")
+    payload = json.loads(captured["request"].data.decode("utf-8"))
+    assert payload["owner"] == "theo" and payload["name"] == "project-a"
+    assert payload["git_content"] is True and payload["webhook"] is False

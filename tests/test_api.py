@@ -621,10 +621,20 @@ def test_repo_open_validates_hosted_repo_and_handles_deleted_history(live, monke
     assert code == 401
 
 
-def test_teacher_assignment_dispatch_and_student_status_flow(live):
+def test_teacher_assignment_dispatch_and_student_status_flow(live, monkeypatch):
     base, db = live["base"], live["db"]
     teacher = live["sessions"]["teacher"]["headers"]
     alice = live["sessions"]["alice"]["headers"]
+    repo_calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(GiteaAdapter, "repo_available", lambda self, repo: True)
+    monkeypatch.setattr(
+        GiteaAdapter,
+        "ensure_assignment_repo",
+        lambda self, owner, repo, language, description: (
+            repo_calls.append((owner, repo, language))
+            or {"status": "created", "message": f"已生成 {owner}/{repo}"}
+        ),
+    )
     payload = {
         "title": "函数与单元测试作业",
         "description": "在本人 project-a 仓库完成函数和测试",
@@ -646,6 +656,25 @@ def test_teacher_assignment_dispatch_and_student_status_flow(live):
     assert student_item["target_repo"] == "alice/project-a"
     assert student_item["submission_status"] == "not_submitted"
     code, _ = _request(base + "/api/v1/assignments", method="POST", headers=alice, data=payload)
+    assert code == 403
+    code, _, headers = _request_noredirect(base + "/api/v1/repo-open/alice/project-a", headers=alice)
+    assert code == 302 and headers["Location"] == "/alice/project-a"
+    code, text = _request(
+        base + f"/api/v1/assignments/{assignment_id}/repos",
+        method="POST",
+        headers=teacher,
+        data={"accounts": ["alice"]},
+    )
+    assert code == 200
+    repo_result = json.loads(text)
+    assert repo_result["summary"]["created"] == 1
+    assert repo_calls == [("alice", "project-a", "python")]
+    code, _ = _request(
+        base + f"/api/v1/assignments/{assignment_id}/repos",
+        method="POST",
+        headers=alice,
+        data={"accounts": ["alice"]},
+    )
     assert code == 403
 
     assignment_commit = commit("assign1", "alice@stu.edu.cn")
