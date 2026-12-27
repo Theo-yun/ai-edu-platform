@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
+from .assignments import list_assignments, save_assignment
 from .auth import (
     AUDIT_ACTION_LABELS,
     admin_reset_password,
@@ -148,6 +149,8 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/assessments$"), "/api/v1/assessments", "assessments"),
     ("POST", re.compile(r"^/api/v1/assessments$"), "/api/v1/assessments", "create_assessment"),
     ("GET", re.compile(r"^/api/v1/assessments/(?P<assessment_id>[A-Za-z0-9._\-]+)$"), "/api/v1/assessments/{assessment_id}", "get_assessment"),
+    ("GET", re.compile(r"^/api/v1/assignments$"), "/api/v1/assignments", "assignments_list"),
+    ("POST", re.compile(r"^/api/v1/assignments$"), "/api/v1/assignments", "assignment_save"),
     ("GET", re.compile(r"^/api/v1/exams/?$"), "/api/v1/exams", "exams_list"),
     ("GET", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/attempts/current$"), "/api/v1/exams/{exam_id}/attempts/current", "exam_attempt_current"),
     ("POST", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/attempts$"), "/api/v1/exams/{exam_id}/attempts", "exam_attempt_start"),
@@ -206,6 +209,8 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "assessments": ("assessments.read",),
     "create_assessment": ("assessments.write",),
     "get_assessment": ("assessments.read",),
+    "assignments_list": ("assignments.read",),
+    "assignment_save": ("assignments.manage",),
     "exam_questions": ("exams.read",),
     "exam_submit": ("exams.submit",),
     "exams_list": ("exams.read",),
@@ -531,6 +536,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/v1/accounts",
                     "/api/v1/accounts/{account}",
                     "/api/v1/assessments",
+                    "/api/v1/assignments",
                     "/api/v1/exams/{id}/questions",
                     "/api/v1/exams/{id}/submit",
                     "/api/v1/users",
@@ -782,6 +788,30 @@ class Handler(BaseHTTPRequestHandler):
             repo=repo,
         )
         self._json(200, {"count": len(rows), "items": rows})
+        return 200
+
+    def handle_assignments_list(self, query) -> int:
+        rows = list_assignments(self.db, self.current_user)
+        self._json(200, {"count": len(rows), "items": rows})
+        return 200
+
+    def handle_assignment_save(self, query) -> int:
+        payload = self._read_json()
+        record = save_assignment(self.db, payload, actor=self.current_user["username"])
+        audit(
+            self.db,
+            "assignment.publish",
+            actor=self.current_user["username"],
+            role=self.current_user["role"],
+            target=record["assignment_id"],
+            ip=self._client_ip(),
+            detail={
+                "title": record["title"],
+                "repo_name": record["repo_name"],
+                "published": record["published"],
+            },
+        )
+        self._json(200, record)
         return 200
 
     def handle_signals(self, query) -> int:

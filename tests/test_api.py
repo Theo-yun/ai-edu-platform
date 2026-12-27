@@ -621,6 +621,85 @@ def test_repo_open_validates_hosted_repo_and_handles_deleted_history(live, monke
     assert code == 401
 
 
+def test_teacher_assignment_dispatch_and_student_status_flow(live):
+    base, db = live["base"], live["db"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    alice = live["sessions"]["alice"]["headers"]
+    payload = {
+        "title": "函数与单元测试作业",
+        "description": "在本人 project-a 仓库完成函数和测试",
+        "repo_name": "project-a",
+        "language": "python",
+        "due_at": "2099-01-01T00:00:00Z",
+        "published": True,
+    }
+    code, text = _request(base + "/api/v1/assignments", method="POST", headers=teacher, data=payload)
+    assert code == 200
+    created = json.loads(text)
+    assignment_id = created["assignment_id"]
+    assert created["published"] is True and created["stats"]["assigned"] == 2
+    assert created["stats"]["submitted"] == 0
+
+    code, text = _request(base + "/api/v1/assignments", headers=alice)
+    assert code == 200
+    student_item = json.loads(text)["items"][0]
+    assert student_item["target_repo"] == "alice/project-a"
+    assert student_item["submission_status"] == "not_submitted"
+    code, _ = _request(base + "/api/v1/assignments", method="POST", headers=alice, data=payload)
+    assert code == 403
+
+    assignment_commit = commit("assign1", "alice@stu.edu.cn")
+    assignment_commit["timestamp"] = utc_now()
+    assert _deliver(
+        base,
+        "push",
+        push_payload([assignment_commit], repo="alice/project-a"),
+        "assignment-push",
+    ) == 202
+    materialize(db)
+    code, text = _request(base + "/api/v1/assignments", headers=alice)
+    assert json.loads(text)["items"][0]["submission_status"] == "submitted"
+
+    code, _ = _request(
+        base + "/api/v1/assessments",
+        method="POST",
+        headers=teacher,
+        data={
+            "assessment_id": "assignment-pass",
+            "account": "alice",
+            "assignment": "project-a",
+            "repo": "alice/project-a",
+            "runs": [{"status": "passed"}, {"status": "passed"}],
+        },
+    )
+    assert code == 201
+    code, text = _request(base + "/api/v1/assignments", headers=alice)
+    graded = json.loads(text)["items"][0]
+    assert graded["submission_status"] == "graded" and graded["verdict"] == "PASS"
+
+    code, text = _request(base + "/api/v1/assignments", headers=teacher)
+    staff_item = next(item for item in json.loads(text)["items"] if item["assignment_id"] == assignment_id)
+    assert staff_item["stats"] == {"assigned": 2, "submitted": 1, "graded": 1, "passed": 1}
+
+    # 草稿仅教师可见；已有提交后不能改变目标仓库名。
+    draft = {**payload, "title": "未发布草稿", "published": False}
+    code, text = _request(base + "/api/v1/assignments", method="POST", headers=teacher, data=draft)
+    assert code == 200
+    draft_created = json.loads(text)
+    assert draft_created["assignment_id"] != assignment_id
+    code, text = _request(base + "/api/v1/assignments", headers=alice)
+    assert json.loads(text)["count"] == 1
+    code, text = _request(base + "/api/v1/assignments", headers=teacher)
+    assert json.loads(text)["count"] == 2
+    code, _ = _request(
+        base + "/api/v1/assignments",
+        method="POST",
+        headers=teacher,
+        data={**payload, "assignment_id": assignment_id, "repo_name": "project-b"},
+    )
+    assert code == 400
+
+
 def test_student_scope_teacher_access_and_permission_denials(live):
     base, db = live["base"], live["db"]
     teacher = live["sessions"]["teacher"]["headers"]

@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **105 passed** |
+| 自动化测试 | `python -m pytest` | **106 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -84,6 +84,7 @@
 22. 事件表只追加保护：除应用层只 INSERT 外，SQLite 新增 `events_no_update` / `events_no_delete` 触发器；PostgreSQL 新增 UPDATE/DELETE 行级触发器与 TRUNCATE 语句级触发器。测试实际尝试篡改 SQLite 事件，数据库返回 `events is append-only` 且行数、字段保持不变；原有依赖 UPDATE 造实时样本的测试已改为合法追加事件。WSL 先备份运行文件与 `pg_dump` 到 `backups/opt02-events-append-only-20261225T121200Z`，重建 AI_EDU 后真实 PostgreSQL 中 UPDATE、DELETE、TRUNCATE 均被拒绝，事件数保持 70→70；重建后 `demo_check.sh` 37/37。
 23. 关键监控补口：blackbox-http 新增 Gitea `/api/healthz` 与 grader `/healthz` 探测，新增 `GiteaProbeFailed`、`GraderProbeFailed`；`ContainerDown` 扩大到 AI_EDU、Nginx、PostgreSQL、Gitea、Runner、grader、Prometheus、Alertmanager、Grafana、optics-vlab；新增自动测评队列超过 20 条、最早等待超过 5 分钟、失败死信存在三项告警。WSL 先备份配置到 `backups/opt03-monitoring-alerts-20261225T121448Z`，`promtool` 校验 16 条规则通过，热加载后两个新探测均为 1，当前活动告警为空。
 24. 真实账号统一开通：新增 `/api/v1/onboarding/accounts` 与管理员“实名开通”弹窗，一次校验并写入 `identities` 与门户 `users`，同一事务避免半成品；服务端生成满足策略的一次性初始密码，配置独立 `GITEA_ADMIN_TOKEN` 时同步创建同名 Gitea 账号，未配置或失败时明确返回待处理状态且重试幂等。门户 `users` 新增 `must_change_password`，新开通和管理员重置账号登录后服务端只允许 me/logout/改密，其它接口返回 403；前端强制显示不可误关的改密弹窗，改密后当前会话恢复。对“先用普通新建、再实名开通”的已有本地上户，明确填写新的指定初始密码后会更新门户密码、恢复强制改密并补建 Gitea。测试覆盖统一开通、幂等重试、Gitea 创建载荷、实名冲突、教师越权、首次登录拦截和改密恢复。WSL 部署前备份源码与数据库到 `backups/opt04-real-account-onboarding-20261227T062717Z`，并在运行 `.env` 中配置独立开户令牌；真实栈临时账号验证 `portal=created / identity=created / gitea=created`、Gitea 查询成功、改密前 403、改密后 200、标志清除；补丁另备份到 `backups/opt04b-onboarding-existing-user-20261227T065407Z`，验证已有账号 `portal=existing / password_updated=true / gitea=created`、旧密码 401、新密码强制改密，随后临时门户/Gitea 记录全部清理，`demo_check.sh` 37/37。
+25. 教师作业派发：新增 `assignments` 表与 `GET/POST /api/v1/assignments`，教师/管理员可创建/编辑标题、说明、目标仓库名、Python/C++、截止时间和发布状态；学生只看到 `published=1` 作业，目标仓库按 `本人学习账号/仓库名` 生成。教师统计按有效学生名单计算分配人数、发布时间后有代码提交的去重人数、有测评记录人数及 PASS 人数；已有提交后锁定目标仓库名，草稿仅教师可见。`#/repos` 在教师/管理员侧显示“作业派发”，学生侧显示“我的作业”，不再共用同一视图。专项测试覆盖角色越权、草稿隔离、提交状态、测评状态、统计口径和仓库名锁定。
 
 ## 5. 明确未覆盖或不可外推的边界
 

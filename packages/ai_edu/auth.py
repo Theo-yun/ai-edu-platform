@@ -45,6 +45,7 @@ AUDIT_ACTION_LABELS: dict[str, str] = {
     "user.password_reset": "重置密码",
     "assessment.create": "写入测评结论",
     "assessment.auto": "自动测评完成",
+    "assignment.publish": "发布或更新作业",
     "exam.start": "开始考试",
     "exam.submit": "提交答卷",
     "exam.manage": "发布或编辑考试",

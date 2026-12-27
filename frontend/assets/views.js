@@ -879,12 +879,128 @@
   // ============================================================
   // 代码与作业
   // ============================================================
+  function assignmentLocalInput(iso) {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  }
+
+  function assignmentStatusBadge(item) {
+    if (item.submission_status === 'graded') return A.verdictBadge(item.verdict);
+    const map = {
+      submitted: ['已提交，待测评', 'badge-blue'],
+      overdue: ['已逾期未提交', 'badge-fail'],
+      not_submitted: ['待提交', 'badge-muted'],
+    };
+    const [label, cls] = map[item.submission_status] || ['—', 'badge-muted'];
+    return `<span class="badge ${cls}">${esc(label)}</span>`;
+  }
+
+  function openAssignmentModal(existing, onDone) {
+    const item = existing || {
+      title: '',
+      description: '',
+      repo_name: 'project-a',
+      language: 'python',
+      due_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
+      published: true,
+    };
+    A.modal.open(`
+      <form id="assignment-form" class="modal-form" autocomplete="off" novalidate>
+        <div class="modal-form-head">
+          <span class="card-icon">${icon('repo')}</span>
+          <div><h3>${existing ? '编辑作业' : '派发新作业'}</h3><p class="muted small">学生使用“本人账号 / 仓库名”提交；系统按该仓库在发布时间后的提交和测评记录统计状态。</p></div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-field"><label for="as-title">作业标题 *</label><input id="as-title" type="text" value="${esc(item.title)}" placeholder="例如：Python 函数与单元测试作业"></div>
+          <div class="form-field"><label for="as-repo">学生仓库名 *</label><input id="as-repo" type="text" value="${esc(item.repo_name)}" placeholder="例如 project-a"></div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-field"><label for="as-language">编程语言 *</label><select id="as-language"><option value="python" ${item.language === 'python' ? 'selected' : ''}>Python</option><option value="cpp" ${item.language === 'cpp' ? 'selected' : ''}>C++</option></select></div>
+          <div class="form-field"><label for="as-due">截止时间 *</label><input id="as-due" type="datetime-local" value="${esc(assignmentLocalInput(item.due_at))}"></div>
+        </div>
+        <div class="form-field"><label for="as-desc">作业要求</label><textarea id="as-desc" class="answer-input" rows="4" placeholder="说明作业目标、功能和提交要求">${esc(item.description || '')}</textarea></div>
+        <div class="toolbar"><label class="field-inline"><input id="as-published" type="checkbox" ${item.published ? 'checked' : ''}>立即发布给学生</label></div>
+        <div id="as-error" class="auth-error" role="alert" hidden></div>
+        <div class="confirm-actions"><button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" id="as-submit" type="submit">${existing ? '保存作业' : '发布作业'}</button></div>
+      </form>`, { className: 'modal-md' });
+    const form = document.getElementById('assignment-form');
+    const errBox = document.getElementById('as-error');
+    const submit = document.getElementById('as-submit');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const value = (id) => (document.getElementById(id).value || '').trim();
+      const dueLocal = value('as-due');
+      if (!value('as-title') || !value('as-repo') || !dueLocal) {
+        errBox.hidden = false;
+        errBox.textContent = '请填写作业标题、仓库名和截止时间';
+        return;
+      }
+      let dueAt;
+      try { dueAt = new Date(dueLocal).toISOString(); }
+      catch (err) { errBox.hidden = false; errBox.textContent = '截止时间无效'; return; }
+      const payload = {
+        assignment_id: existing ? existing.assignment_id : undefined,
+        title: value('as-title'),
+        repo_name: value('as-repo').toLowerCase(),
+        language: value('as-language'),
+        due_at: dueAt,
+        description: value('as-desc'),
+        published: document.getElementById('as-published').checked,
+      };
+      errBox.hidden = true;
+      submit.disabled = true;
+      submit.textContent = '正在保存…';
+      try {
+        await A.api('/api/v1/assignments', { method: 'POST', body: payload });
+        A.modal.close();
+        A.toast(existing ? '作业已更新' : '作业已发布');
+        if (onDone) onDone();
+      } catch (err) {
+        errBox.hidden = false;
+        errBox.textContent = err.message || '保存失败';
+        submit.disabled = false;
+        submit.textContent = existing ? '保存作业' : '发布作业';
+      }
+    });
+    setTimeout(() => document.getElementById('as-title').focus(), 30);
+  }
+
   views.repos = {
     async render(root, ctx) {
-      const [repoData, signalData] = await Promise.all([A.api('/api/v1/repos'), A.api('/api/v1/signals?limit=200')]);
+      const [repoData, signalData, assignmentData] = await Promise.all([
+        A.api('/api/v1/repos'),
+        A.api('/api/v1/signals?limit=200'),
+        A.api('/api/v1/assignments'),
+      ]);
       if (ctx.stale()) return;
       const repos = repoData.items || [];
       const signals = signalData.items || [];
+      const assignments = assignmentData.items || [];
+      const canManageAssignments = A.can('assignments.manage');
+      const assignmentRows = assignments.map((a) => `<tr>
+        <td><strong>${esc(a.title)}</strong><div class="cell-sub">${esc(a.assignment_id)}</div></td>
+        <td class="mono">${esc(a.target_repo || '—')}<div class="cell-sub">${a.language === 'cpp' ? 'C++' : 'Python'}</div></td>
+        <td class="small">${esc(A.fmtFull(a.due_at))}${a.overdue ? '<div class="cell-sub">已过截止时间</div>' : ''}</td>
+        <td>${assignmentStatusBadge(a)}${a.submitted_at ? `<div class="cell-sub">${esc(A.fmtFull(a.submitted_at))}</div>` : ''}</td>
+        <td class="col-actions">${a.target_repo ? `<a class="btn btn-soft btn-sm" href="${esc(A.giteaUrl(a.target_repo))}" target="_blank" rel="noopener">${icon('external')}提交代码</a>` : '—'}</td>
+      </tr>`).join('');
+      const assignmentCards = assignments.map((a) => {
+        const stats = a.stats || {};
+        return `<article class="repo-card">
+          <div class="repo-card-head">
+            <span class="repo-ico">${icon('exam')}</span>
+            <div class="repo-title-wrap"><strong class="repo-name">${esc(a.title)}</strong><span class="muted small">${esc(a.assignment_id)} · ${a.language === 'cpp' ? 'C++' : 'Python'}</span></div>
+            <span class="badge ${a.published ? 'badge-pass' : 'badge-muted'}">${a.published ? '已发布' : '草稿'}</span>
+          </div>
+          <p class="muted small">${esc(a.description || '暂无作业说明')}</p>
+          <div class="repo-stats"><div><strong>${stats.submitted || 0}/${stats.assigned || 0}</strong><span>已提交</span></div><div><strong>${stats.graded || 0}</strong><span>已测评</span></div><div><strong>${stats.passed || 0}</strong><span>通过</span></div></div>
+          <div class="cell-sub">学生仓库：本人账号 / ${esc(a.repo_name)} · 截止 ${esc(A.fmtFull(a.due_at))}</div>
+          <div class="repo-links"><button class="btn btn-soft btn-sm" type="button" data-assignment-edit="${esc(a.assignment_id)}">${icon('edit')}编辑作业</button></div>
+        </article>`;
+      }).join('');
       const ciList = signals.filter((s) => s.signal_type === 'build_test').slice(0, 8);
       const commitList = signals.filter((s) => s.signal_type === 'code_commit').slice(0, 8);
 
@@ -953,6 +1069,19 @@
         : `<tr><td colspan="5">${emptyState('git', '暂无代码提交记录', '在代码托管平台提交代码后会出现。')}</td></tr>`;
 
       root.innerHTML = `
+        ${canManageAssignments ? `
+          <section class="card">
+            ${cardHead({ title: '作业派发', desc: '创建并发布编程作业；学生提交后按“本人账号 / 仓库名”自动统计提交与测评状态', iconName: 'exam', right: `<button class="btn btn-primary btn-sm" id="assignment-new" type="button">${icon('plus')}派发新作业</button>` })}
+            ${assignments.length ? `<div class="repo-grid">${assignmentCards}</div>` : emptyState('exam', '暂无派发作业', '点击右上角“派发新作业”，设置仓库名、语言和截止时间。')}
+          </section>` : `
+          <section class="card">
+            ${cardHead({ title: '我的作业', desc: '查看老师已派发的作业、截止时间和本人提交状态', iconName: 'exam' })}
+            ${assignments.length ? `<div class="table-wrap"><table class="data-table">
+              <thead><tr><th>作业</th><th>我的仓库</th><th>截止时间</th><th>当前状态</th><th class="col-actions">操作</th></tr></thead>
+              <tbody>${assignmentRows}</tbody>
+            </table></div>` : emptyState('exam', '暂无已发布作业', '老师发布作业后会显示在这里。')}
+          </section>`}
+
         <section class="card">
           ${cardHead({ title: '作业流程', desc: '从提交代码到查看结果的完整过程', iconName: 'zap', right: '<a class="btn btn-soft btn-sm" href="/" target="_blank" rel="noopener">打开代码托管平台</a>' })}
           <div class="pipeline">
@@ -987,6 +1116,14 @@
             </table></div>
           </div>
         </section>`;
+      const newBtn = root.querySelector('#assignment-new');
+      if (newBtn) newBtn.addEventListener('click', () => openAssignmentModal(null, () => A.reload({ preserveScroll: true })));
+      root.querySelectorAll('[data-assignment-edit]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const item = assignments.find((a) => a.assignment_id === btn.dataset.assignmentEdit);
+          if (item) openAssignmentModal(item, () => A.reload({ preserveScroll: true }));
+        });
+      });
     },
   };
 
@@ -2201,6 +2338,7 @@
   const AUDIT_GROUPS = [
     ['auth', '登录与退出'],
     ['user', '账号管理'],
+    ['assignment', '作业派发'],
     ['assessment', '测评记录'],
     ['exam', '在线考试'],
     ['audit', '日志查看'],

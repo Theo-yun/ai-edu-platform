@@ -83,6 +83,20 @@ SQLITE_DDL = [
     )
     """,
     """
+    CREATE TABLE IF NOT EXISTS assignments (
+        assignment_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        repo_name TEXT NOT NULL,
+        language TEXT NOT NULL DEFAULT 'python',
+        due_at TEXT NOT NULL,
+        published INTEGER NOT NULL DEFAULT 1,
+        created_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+    )
+    """,
+    """
     CREATE TABLE IF NOT EXISTS exam_questions (
         question_id TEXT PRIMARY KEY,
         exam_id TEXT NOT NULL,
@@ -216,6 +230,7 @@ COMMON_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_exam_submissions_exam_student ON exam_submissions(exam_id, student_no)",
     "CREATE INDEX IF NOT EXISTS idx_exam_attempts_user_status ON exam_attempts(exam_id, username, status)",
     "CREATE INDEX IF NOT EXISTS idx_assessment_jobs_claim ON assessment_jobs(status, available_at, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(published, due_at)",
 ]
 
 POSTGRES_DDL = [

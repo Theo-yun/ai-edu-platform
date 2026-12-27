@@ -68,6 +68,9 @@ assert.match(appJs, /dismissible:\s*!force/);
 assert.match(coreJs, /close\(force = false\)/);
 assert.match(viewsJs, /\/api\/v1\/onboarding\/accounts/);
 assert.match(viewsJs, /实名开通/);
+assert.match(viewsJs, /\/api\/v1\/assignments/);
+assert.match(viewsJs, /派发新作业/);
+assert.match(viewsJs, /我的作业/);
 
 (async () => {
   global.fetch = async () => { throw new TypeError('fetch failed'); };
