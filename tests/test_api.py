@@ -777,6 +777,10 @@ def test_real_account_onboarding_and_forced_password_change(live, monkeypatch):
         }
 
     monkeypatch.setattr(GiteaAdapter, "provision_account", provision)
+    monkeypatch.setenv("GITEA_BASE_URL", "http://gitea.test")
+    monkeypatch.setenv("GITEA_ADMIN_TOKEN", "admin-token")
+    code, text = _request(base + "/api/v1/users", headers=admin)
+    assert code == 200 and json.loads(text)["onboarding"]["gitea_provisioning_enabled"] is True
     payload = {
         "username": "realuser",
         "role": "student",

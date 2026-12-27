@@ -586,9 +586,6 @@ class Handler(BaseHTTPRequestHandler):
                     for role, label in ROLE_LABELS.items()
                 ],
                 "permission_catalog": PERMISSION_CATALOG,
-                "onboarding": {
-                    "gitea_provisioning_enabled": onboarding_gitea_enabled(),
-                },
             },
         )
         return 200
@@ -953,6 +950,9 @@ class Handler(BaseHTTPRequestHandler):
                     for role, label in ROLE_LABELS.items()
                 ],
                 "permission_catalog": PERMISSION_CATALOG,
+                "onboarding": {
+                    "gitea_provisioning_enabled": onboarding_gitea_enabled(),
+                },
             },
         )
         return 200
