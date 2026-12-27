@@ -743,10 +743,16 @@ class Handler(BaseHTTPRequestHandler):
             str(item.get("repo"))
             for item in list_repos(self.db, account=self._scoped_account(None))
         }
+        assignment_target: dict[str, Any] | None = None
         if self.current_user and self.current_user.get("role") == "student":
+            student_assignments = list_assignments(self.db, self.current_user)
+            assignment_target = next(
+                (item for item in student_assignments if item.get("target_repo") == full_name),
+                None,
+            )
             visible_repos.update(
                 str(item["target_repo"])
-                for item in list_assignments(self.db, self.current_user)
+                for item in student_assignments
                 if item.get("target_repo")
             )
         if full_name not in visible_repos:
@@ -758,18 +764,60 @@ class Handler(BaseHTTPRequestHandler):
         if suffix and not re.fullmatch(r"/(?:actions|commit/[0-9a-fA-F]{7,64})", suffix):
             raise BadRequest("仓库跳转路径不受支持")
 
-        availability = self._adapter().repo_available(full_name)
+        adapter = self._adapter()
+        availability = adapter.repo_available(full_name)
+        preparation_error = ""
+        if availability is False and assignment_target:
+            prepared = adapter.ensure_assignment_repo(
+                owner,
+                name,
+                str(assignment_target.get("language") or "python"),
+                f"{assignment_target.get('title', '课程作业')} · 自动准备仓库",
+            )
+            audit(
+                self.db,
+                "assignment.repo.auto",
+                actor=self.current_user["username"],
+                role=self.current_user["role"],
+                target=full_name,
+                ip=self._client_ip(),
+                result="ok" if prepared.get("status") in {"created", "existing"} else "denied",
+                detail={"assignment_id": assignment_target.get("assignment_id"), "status": prepared.get("status")},
+            )
+            if prepared.get("status") in {"created", "existing"}:
+                availability = True
+            else:
+                preparation_error = str(prepared.get("message") or "模板仓库生成失败")
         if availability is False:
             safe_name = html.escape(full_name)
-            detail_url = f"/portal/#/repo/{quote(owner, safe='')}/{quote(name, safe='')}"
+            if preparation_error:
+                title = "作业目标仓库暂未准备好"
+                heading = "作业目标仓库暂未准备好"
+                message_html = (
+                    f"<p>系统已尝试为 <code>{safe_name}</code> 自动准备模板仓库，但未成功："
+                    f"{html.escape(preparation_error)}。</p>"
+                    "<p>请管理员确认该学生的 Gitea 账号已通过“实名开通”创建，并且服务令牌具有仓库模板生成权限后，再重新点击“提交代码”。</p>"
+                )
+                actions = '<a href="/portal/#/repos">返回我的作业</a>'
+            else:
+                title = "仓库已不在代码托管平台"
+                heading = "该仓库已不在代码托管平台"
+                message_html = (
+                    f"<p><code>{safe_name}</code> 仍保留门户中的历史学习记录，但代码托管平台中已不存在，可能已被删除或改名。</p>"
+                    "<p>你可以返回门户查看历史提交、自动检查与测评记录，或联系教师确认仓库的新名称。</p>"
+                )
+                detail_url = f"/portal/#/repo/{quote(owner, safe='')}/{quote(name, safe='')}"
+                actions = (
+                    f'<a href="{html.escape(detail_url, quote=True)}">查看门户仓库详情</a>'
+                    '<a class="secondary" href="/portal/#/repos">返回代码与作业</a>'
+                )
             body = f"""<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>仓库已不在代码托管平台</title>
+<title>{title}</title>
 <style>body{{font-family:system-ui,sans-serif;background:#f3f6fb;color:#162033;margin:0}}.box{{max-width:620px;margin:10vh auto;background:#fff;border:1px solid #dce4f0;border-radius:16px;padding:32px;box-shadow:0 12px 36px rgba(22,32,51,.08)}}h1{{font-size:22px;margin:0 0 12px}}p{{line-height:1.75;color:#536078}}code{{background:#f3f6fb;padding:2px 6px;border-radius:5px}}.actions{{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}}a{{display:inline-block;padding:10px 16px;border-radius:9px;text-decoration:none;background:#2563eb;color:#fff}}a.secondary{{background:#eef3fb;color:#1d4ed8}}</style>
-</head><body><main class="box"><h1>该仓库已不在代码托管平台</h1>
-<p><code>{safe_name}</code> 仍保留门户中的历史学习记录，但代码托管平台中已不存在，可能已被删除或改名。</p>
-<p>你可以返回门户查看历史提交、自动检查与测评记录，或联系教师确认仓库的新名称。</p>
-<div class="actions"><a href="{html.escape(detail_url, quote=True)}">查看门户仓库详情</a><a class="secondary" href="/portal/#/repos">返回代码与作业</a></div>
+</head><body><main class="box"><h1>{heading}</h1>
+{message_html}
+<div class="actions">{actions}</div>
 </main></body></html>"""
             self._send(404, body.encode("utf-8"), STATIC_MIME[".html"])
             return 404

@@ -729,6 +729,43 @@ def test_teacher_assignment_dispatch_and_student_status_flow(live, monkeypatch):
     assert code == 400
 
 
+def test_repo_open_auto_prepares_assignment_repository(live, monkeypatch):
+    base = live["base"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    alice = live["sessions"]["alice"]["headers"]
+    bob = live["sessions"]["bob"]["headers"]
+    code, text = _request(
+        base + "/api/v1/assignments",
+        method="POST",
+        headers=teacher,
+        data={
+            "title": "自动准备仓库测试",
+            "description": "学生首次点击时自动生成",
+            "repo_name": "project-auto",
+            "language": "python",
+            "due_at": "2099-01-01T00:00:00Z",
+            "published": True,
+        },
+    )
+    assert code == 200
+    calls: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(GiteaAdapter, "repo_available", lambda self, repo: False)
+
+    def prepared(self, owner, repo, language, description):
+        calls.append((owner, repo, language))
+        if owner == "alice":
+            return {"status": "created", "message": "已生成"}
+        return {"status": "failed", "message": "Gitea 用户不存在"}
+
+    monkeypatch.setattr(GiteaAdapter, "ensure_assignment_repo", prepared)
+    code, _, headers = _request_noredirect(base + "/api/v1/repo-open/alice/project-auto", headers=alice)
+    assert code == 302 and headers["Location"] == "/alice/project-auto"
+    assert calls == [("alice", "project-auto", "python")]
+    code, text, _ = _request_noredirect(base + "/api/v1/repo-open/bob/project-auto", headers=bob)
+    assert code == 404
+    assert "作业目标仓库暂未准备好" in text and "Gitea 用户不存在" in text
+
+
 def test_student_scope_teacher_access_and_permission_denials(live):
     base, db = live["base"], live["db"]
     teacher = live["sessions"]["teacher"]["headers"]
