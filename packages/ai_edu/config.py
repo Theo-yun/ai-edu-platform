@@ -44,6 +44,9 @@ class Settings:
     assessment_lease_s: int
     assessment_worker_poll_s: float
     assessment_worker_enabled: bool
+    monitoring_prometheus_url: str
+    monitoring_alertmanager_url: str
+    monitoring_timeout_s: float
 
 
 def get_settings() -> Settings:
@@ -73,4 +76,7 @@ def get_settings() -> Settings:
         assessment_lease_s=max(30, int(_env("ASSESSMENT_LEASE_S", "600"))),
         assessment_worker_poll_s=max(0.05, float(_env("ASSESSMENT_WORKER_POLL_S", "0.5"))),
         assessment_worker_enabled=_flag("ASSESSMENT_WORKER_ENABLED", True),
+        monitoring_prometheus_url=_env("AI_EDU_PROMETHEUS_URL", "http://prometheus:9090"),
+        monitoring_alertmanager_url=_env("AI_EDU_ALERTMANAGER_URL", "http://alertmanager:9093"),
+        monitoring_timeout_s=max(0.2, float(_env("AI_EDU_MONITORING_TIMEOUT_S", "2.0"))),
     )

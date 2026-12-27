@@ -1845,12 +1845,13 @@
 
   views.ops = {
     async render(root, ctx) {
-      const [health, ready, vlab, opsRes, ovRes] = await Promise.allSettled([
+      const [health, ready, vlab, opsRes, ovRes, monitoringRes] = await Promise.allSettled([
         probe('/healthz', (d) => d && d.status === 'ok'),
         probe('/ai-edu/readyz', (d) => d && d.status === 'ready'),
         probe('/vlab/healthz', isVlabOk),
         A.api('/api/v1/ops'),
         A.fetchOverview(),
+        A.api('/api/v1/ops/monitoring'),
       ]);
       if (ctx.stale()) return;
       const healthP = health.status === 'fulfilled' ? health.value : { ok: false, ms: 0, error: '请求失败' };
@@ -1858,6 +1859,7 @@
       const vlabP = vlab.status === 'fulfilled' ? vlab.value : { ok: false, ms: 0, error: '请求失败' };
       const ops = opsRes.status === 'fulfilled' ? opsRes.value : null;
       const ov = ovRes.status === 'fulfilled' ? ovRes.value : null;
+      const monitoring = monitoringRes.status === 'fulfilled' ? monitoringRes.value : null;
       const dbName = readyP.ok && readyP.data ? String(readyP.data.db || '').replace('postgres', 'PostgreSQL').replace('sqlite', 'SQLite') : '不可用';
 
       const probes = [
@@ -1885,6 +1887,59 @@
           '瞬时故障会指数退避重试',
         ],
       ];
+      const monTargets = (monitoring && monitoring.targets) || {};
+      const monRules = (monitoring && monitoring.rules) || {};
+      const monBackup = (monitoring && monitoring.backup) || {};
+      const monHost = (monitoring && monitoring.host) || {};
+      const monitorCards = [
+        {
+          label: '抓取目标',
+          value: monitoring ? `${A.fmtNum(monTargets.up || 0)} / ${A.fmtNum(monTargets.total || 0)}` : '—',
+          hint: monTargets.down && monTargets.down.length ? `${monTargets.down.length} 个目标异常` : '全部抓取与探测目标正常',
+          tone: monTargets.down && monTargets.down.length ? 'is-bad' : 'is-ok',
+        },
+        {
+          label: '告警规则',
+          value: monitoring ? `${A.fmtNum(monRules.healthy || 0)} / ${A.fmtNum(monRules.total || 0)}` : '—',
+          hint: `${A.fmtNum(monRules.firing || 0)} 条正在触发`,
+          tone: monRules.firing ? 'is-warn' : 'is-ok',
+        },
+        {
+          label: '当前活动告警',
+          value: monitoring ? A.fmtNum(monitoring.alert_count || 0) : '—',
+          hint: monitoring && monitoring.alertmanager_reachable ? 'Alertmanager 连接正常' : 'Alertmanager 暂不可达',
+          tone: monitoring && monitoring.alert_count ? 'is-bad' : monitoring && monitoring.alertmanager_reachable ? 'is-ok' : 'is-warn',
+        },
+        {
+          label: '最近成功备份',
+          value: monBackup.available ? A.fmtDuration(monBackup.age_seconds || 0) : '—',
+          hint: monBackup.available ? `完成于 ${A.fmtFull(monBackup.last_success_at)}` : '没有找到备份成功指标',
+          tone: !monBackup.available || (monBackup.age_seconds || 0) > 26 * 3600 ? 'is-bad' : 'is-ok',
+        },
+        {
+          label: '主机 CPU',
+          value: monHost.cpu_percent === null || monHost.cpu_percent === undefined ? '—' : `${monHost.cpu_percent}%`,
+          hint: '最近 5 分钟平均使用率',
+          tone: (monHost.cpu_percent || 0) >= 90 ? 'is-bad' : '',
+        },
+        {
+          label: '主机内存',
+          value: monHost.memory_percent === null || monHost.memory_percent === undefined ? '—' : `${monHost.memory_percent}%`,
+          hint: '已使用内存占比',
+          tone: (monHost.memory_percent || 0) >= 90 ? 'is-bad' : '',
+        },
+        {
+          label: '根分区磁盘',
+          value: monHost.disk_percent === null || monHost.disk_percent === undefined ? '—' : `${monHost.disk_percent}%`,
+          hint: '已使用空间占比',
+          tone: (monHost.disk_percent || 0) >= 85 ? 'is-bad' : '',
+        },
+      ];
+      const severityBadge = (severity) => {
+        if (severity === 'critical') return '<span class="badge badge-fail">严重</span>';
+        return '<span class="badge badge-undetermined">警告</span>';
+      };
+      const monitoringAlerts = monitoring && Array.isArray(monitoring.alerts) ? monitoring.alerts : [];
 
       const eventBars = ops && (ops.event_types || []).length
         ? (() => {
@@ -1912,6 +1967,33 @@
                 <span class="probe-detail">${esc(item.detail)}</span>
               </div>
             </div>`).join('')}
+        </section>
+
+        <section class="card">
+          ${cardHead({
+            title: '监控健康摘要',
+            desc: '来自 Prometheus 与 Alertmanager 的实时汇总；监控服务不可用时不会影响门户其他页面',
+            iconName: 'activity',
+            right: '<a class="btn btn-soft btn-sm" href="/monitor/" target="_blank" rel="noopener">打开 Grafana ' + icon('external') + '</a>',
+          })}
+          ${monitoring && monitoring.available ? `
+            <div class="metric-grid monitoring-summary-grid">
+              ${monitorCards.map((item) => `<div class="metric-card ${item.tone}"><span class="metric-label">${esc(item.label)}</span><strong class="metric-value">${esc(item.value)}</strong><span class="metric-hint">${esc(item.hint)}</span></div>`).join('')}
+            </div>
+            ${monitoringAlerts.length ? `
+              <h4 class="sub-title">当前活动告警</h4>
+              <div class="table-wrap"><table class="data-table">
+                <thead><tr><th>级别</th><th>告警名称</th><th>实例</th><th>开始时间</th><th>说明</th></tr></thead>
+                <tbody>${monitoringAlerts.map((alert) => `<tr>
+                  <td>${severityBadge(alert.severity)}</td>
+                  <td><strong class="mono">${esc(alert.name)}</strong><div class="cell-sub">${esc(alert.state || '')}</div></td>
+                  <td class="mono small">${esc(alert.instance || '—')}</td>
+                  <td class="nowrap muted">${esc(alert.active_at ? A.relative(alert.active_at) : '—')}</td>
+                  <td class="small">${esc(alert.summary || '—')}</td>
+                </tr>`).join('')}</tbody>
+              </table></div>` : '<div class="readonly-note is-ok" style="margin-top:12px">' + icon('check') + '<span>当前没有待处理告警，抓取链路和告警规则均正常。</span></div>'}
+            ${monitoring.errors && monitoring.errors.length ? `<p class="hint-small">${icon('info')} 部分辅助指标暂未取得：${esc(monitoring.errors.map((item) => item.source).join('、'))}；其余摘要仍可正常查看。</p>` : ''}
+          ` : errorCard('Prometheus 或 Alertmanager 暂时不可达，请稍后刷新；门户登录、作业和学习数据不受影响。')}
         </section>
 
         <section class="grid-2">

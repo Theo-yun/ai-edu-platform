@@ -81,9 +81,13 @@ assert.match(viewsJs, /\/repos`, \{ method: 'POST'/);
 assert.match(viewsJs, /function classOptionsHtml/);
 assert.match(viewsJs, /新增班级/);
 assert.match(viewsJs, /id="nu-class-new"/);
-assert.match(indexHtml, /views\.js\?v=20261227-class-picker/);
+assert.match(viewsJs, /\/api\/v1\/ops\/monitoring/);
+assert.match(viewsJs, /监控健康摘要/);
+assert.match(viewsJs, /当前活动告警/);
+assert.match(indexHtml, /views\.js\?v=20261227-monitor-summary/);
 assert.match(appCss, /\.audience-students\s*\{[\s\S]*?max-height:/);
 assert.match(appCss, /\.form-field \.audience-student input\[type="checkbox"\]/);
+assert.match(appCss, /\.metric-card\.is-bad\s*\{/);
 
 (async () => {
   global.fetch = async () => { throw new TypeError('fetch failed'); };

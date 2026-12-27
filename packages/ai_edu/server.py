@@ -89,6 +89,7 @@ from .exams import (
     submit_attempt,
 )
 from .metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY
+from .monitoring import collect_monitoring_summary
 from .onboarding import onboarding_gitea_enabled, provision_real_account
 from .service import (
     BadRequest,
@@ -139,6 +140,7 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/auth/gitea/callback$"), "/api/v1/auth/gitea/callback", "auth_gitea_callback"),
     ("GET", re.compile(r"^/api/v1/overview$"), "/api/v1/overview", "overview"),
     ("GET", re.compile(r"^/api/v1/ops$"), "/api/v1/ops", "ops"),
+    ("GET", re.compile(r"^/api/v1/ops/monitoring$"), "/api/v1/ops/monitoring", "ops_monitoring"),
     ("GET", re.compile(r"^/api/v1/signals$"), "/api/v1/signals", "signals"),
     ("GET", re.compile(r"^/api/v1/events$"), "/api/v1/events", "events"),
     ("GET", re.compile(r"^/api/v1/repos$"), "/api/v1/repos", "repos"),
@@ -201,6 +203,7 @@ CSRF_EXEMPT = {
 HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "overview": ("overview.read",),
     "ops": ("ops.read",),
+    "ops_monitoring": ("ops.read",),
     "signals": ("signals.read",),
     "events": ("events.read",),
     "repos": ("repos.read",),
@@ -532,6 +535,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/v1/auth/gitea/callback",
                     "/api/v1/overview",
                     "/api/v1/ops",
+                    "/api/v1/ops/monitoring",
                     "/api/v1/signals",
                     "/api/v1/events",
                     "/api/v1/repos",
@@ -712,6 +716,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_ops(self, query) -> int:
         self._json(200, get_ops_summary(self.db, started_at=getattr(self.server, "started_at", None)))
+        return 200
+
+    def handle_ops_monitoring(self, query) -> int:
+        settings = get_settings()
+        self._json(
+            200,
+            collect_monitoring_summary(
+                settings.monitoring_prometheus_url,
+                settings.monitoring_alertmanager_url,
+                timeout=settings.monitoring_timeout_s,
+            ),
+        )
         return 200
 
     def handle_events(self, query) -> int:

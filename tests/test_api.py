@@ -187,6 +187,7 @@ def test_auth_required_login_session_csrf_and_lockout(live):
     protected = [
         "/api/v1/overview",
         "/api/v1/ops",
+        "/api/v1/ops/monitoring",
         "/api/v1/signals",
         "/api/v1/events",
         "/api/v1/repos",
@@ -484,6 +485,49 @@ def test_overview_events_repos_and_assessment_list(live):
 
     code, _ = _request(base + "/api/v1/events?limit=abc", headers=admin)
     assert code == 400
+
+
+def test_ops_monitoring_summary_is_permission_scoped_and_aggregated(live, monkeypatch):
+    base = live["base"]
+    admin = live["sessions"]["admin"]["headers"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    alice = live["sessions"]["alice"]["headers"]
+    captured = {}
+
+    def fake_summary(prometheus_url, alertmanager_url, *, timeout):
+        captured.update(
+            prometheus_url=prometheus_url,
+            alertmanager_url=alertmanager_url,
+            timeout=timeout,
+        )
+        return {
+            "available": True,
+            "targets": {"up": 11, "total": 11, "down": []},
+            "rules": {"healthy": 20, "total": 20, "firing": 0},
+            "alerts": [],
+            "alert_count": 0,
+            "alertmanager_reachable": True,
+            "backup": {"available": True, "last_success_at": "2026-12-27T08:00:00Z", "age_seconds": 60},
+            "host": {"cpu_percent": 12.5, "memory_percent": 40.0, "disk_percent": 55.5},
+            "errors": [],
+        }
+
+    monkeypatch.setattr("packages.ai_edu.server.collect_monitoring_summary", fake_summary)
+    code, text = _request(base + "/api/v1/ops/monitoring", headers=admin)
+    assert code == 200
+    data = json.loads(text)
+    assert data["available"] is True
+    assert data["targets"] == {"up": 11, "total": 11, "down": []}
+    assert data["host"]["cpu_percent"] == 12.5
+    assert captured["prometheus_url"] == "http://prometheus:9090"
+    assert captured["alertmanager_url"] == "http://alertmanager:9093"
+    assert captured["timeout"] == 2.0
+    code, _ = _request(base + "/api/v1/ops/monitoring", headers=teacher)
+    assert code == 200
+    code, _ = _request(base + "/api/v1/ops/monitoring", headers=alice)
+    assert code == 403
+    code, _ = _request(base + "/api/v1/ops/monitoring")
+    assert code == 401
 
 
 def test_drilldown_filters_and_detail_endpoints(live):

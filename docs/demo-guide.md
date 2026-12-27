@@ -21,6 +21,7 @@
    - Grafana：<https://localhost/monitor/>（提前登录，密码在 `deploy/compose/.env` 的 `GRAFANA_ADMIN_PASSWORD`，**不要投屏输入**）
    - Prometheus：<http://localhost:9090/alerts> 与 <http://localhost:9090/targets>
    - Alertmanager：<http://localhost:9093>
+   - 门户监控摘要：管理员登录后进入“系统状态”，可直接看到抓取目标、告警规则、活动告警、最近备份与主机 CPU/内存/磁盘；完整趋势仍点击“打开 Grafana”。
 
 3. 准备两个终端窗口：
    - 终端 A：`cd ~/ai-edu-platform`，用于跑判分自测、curl 查询；
