@@ -14,7 +14,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: https://gitea.com/actions/checkout@v4
+        shell: bash
+        run: |
+          git init
+          git remote add origin "http://gitea:3000/${GITHUB_REPOSITORY}.git"
+          git fetch --depth 1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
       - name: Install lint tools
         run: |
           if ! python3 -m pip --version >/dev/null 2>&1; then
@@ -42,7 +47,12 @@ jobs:
     needs: lint
     steps:
       - name: Checkout
-        uses: https://gitea.com/actions/checkout@v4
+        shell: bash
+        run: |
+          git init
+          git remote add origin "http://gitea:3000/${GITHUB_REPOSITORY}.git"
+          git fetch --depth 1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
       - name: Install test dependencies
         run: |
           if ! python3 -m pip --version >/dev/null 2>&1; then
@@ -71,7 +81,12 @@ jobs:
     needs: test
     steps:
       - name: Checkout
-        uses: https://gitea.com/actions/checkout@v4
+        shell: bash
+        run: |
+          git init
+          git remote add origin "http://gitea:3000/${GITHUB_REPOSITORY}.git"
+          git fetch --depth 1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
       - name: Install dependencies
         run: |
           if ! python3 -m pip --version >/dev/null 2>&1; then
@@ -93,7 +108,12 @@ jobs:
     if: always()
     steps:
       - name: Checkout
-        uses: https://gitea.com/actions/checkout@v4
+        shell: bash
+        run: |
+          git init
+          git remote add origin "http://gitea:3000/${GITHUB_REPOSITORY}.git"
+          git fetch --depth 1 origin "${GITHUB_SHA}"
+          git checkout --detach FETCH_HEAD
       - name: Report CI result to AI_EDU
         continue-on-error: true
         shell: bash
