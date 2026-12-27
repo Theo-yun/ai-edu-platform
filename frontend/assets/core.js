@@ -532,13 +532,16 @@
   // ---------- 通用弹层与确认框 ----------
   let modalOnClose = null;
   let modalLastFocused = null;
+  let modalDismissible = true;
   A.modal = {
     open(html, opts = {}) {
       const host = document.getElementById('modal-root');
       if (!host) return;
       if (!A.modal.isOpen()) modalLastFocused = document.activeElement;
       modalOnClose = opts.onClose || null;
-      host.innerHTML = `<div class="modal-backdrop" data-modal-close></div><div class="modal-panel ${opts.className || ''}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
+      modalDismissible = opts.dismissible !== false;
+      const backdropClose = modalDismissible ? ' data-modal-close' : '';
+      host.innerHTML = `<div class="modal-backdrop"${backdropClose}></div><div class="modal-panel ${opts.className || ''}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`;
       const panel = host.querySelector('.modal-panel');
       labelDialog(panel, opts);
       host.onkeydown = (event) => trapFocus(event, host);
@@ -549,11 +552,12 @@
       const target = autoFocus || first || panel;
       if (target) target.focus({ preventScroll: true });
     },
-    close() {
+    close(force = false) {
       const host = document.getElementById('modal-root');
-      if (!host || !host.innerHTML) return;
+      if (!host || !host.innerHTML || (!modalDismissible && !force)) return;
       host.innerHTML = '';
       host.onkeydown = null;
+      modalDismissible = true;
       if (!A.drawer.isOpen()) document.body.classList.remove('no-scroll');
       const cb = modalOnClose;
       modalOnClose = null;

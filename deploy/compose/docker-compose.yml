@@ -142,6 +142,7 @@ services:
       GRADER_SERVICE_TOKEN: ${GRADER_SERVICE_TOKEN:-}
       GITEA_BASE_URL: ${GITEA_BASE_URL:-http://gitea:3000}
       GITEA_TOKEN: ${GITEA_TOKEN:-}
+      GITEA_ADMIN_TOKEN: ${GITEA_ADMIN_TOKEN:-}
     expose: ["8080"]
     networks: [backend, edge]
     security_opt: ["no-new-privileges:true"]

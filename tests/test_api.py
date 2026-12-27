@@ -763,6 +763,75 @@ def test_student_scope_teacher_access_and_permission_denials(live):
     assert code == 200 and "exam.submit" in alice_actions
 
 
+def test_real_account_onboarding_and_forced_password_change(live, monkeypatch):
+    base, db = live["base"], live["db"]
+    admin = live["sessions"]["admin"]["headers"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    adapter_calls: list[tuple[str, str, str, str]] = []
+
+    def provision(self, username, email, display_name, password):
+        adapter_calls.append((username, email, display_name, password))
+        return {
+            "status": "created" if password else "existing",
+            "message": "Gitea 账号已创建" if password else "Gitea 同名账号已存在",
+        }
+
+    monkeypatch.setattr(GiteaAdapter, "provision_account", provision)
+    payload = {
+        "username": "realuser",
+        "role": "student",
+        "display_name": "真实学生",
+        "email": "realuser@stu.edu.cn",
+        "student_no": "2328921099",
+        "provision_gitea": True,
+    }
+    code, text = _request(base + "/api/v1/onboarding/accounts", method="POST", headers=admin, data=payload)
+    assert code == 201
+    result = json.loads(text)
+    assert result["identity_status"] == "created"
+    assert result["portal_status"] == "created"
+    assert result["gitea"]["status"] == "created"
+    assert result["must_change_password"] is True
+    password = result["initial_password"]
+    assert password and len(password) >= 10
+    assert adapter_calls[-1] == ("realuser", "realuser@stu.edu.cn", "真实学生", password)
+    assert db.query_one("SELECT account, student_no FROM identities WHERE email = ?", ["realuser@stu.edu.cn"]) == {
+        "account": "realuser",
+        "student_no": "2328921099",
+    }
+
+    # 重试幂等：已有账号不重复创建，也不再次返回初始密码。
+    code, text = _request(base + "/api/v1/onboarding/accounts", method="POST", headers=admin, data=payload)
+    assert code == 200
+    repeated = json.loads(text)
+    assert repeated["identity_status"] == "existing"
+    assert repeated["portal_status"] == "existing"
+    assert repeated["initial_password"] is None
+    assert adapter_calls[-1][3] == ""
+
+    # 首次登录后业务接口被服务端拦截；改密后同一会话恢复访问。
+    new_session = _login(base, "realuser", password)
+    assert new_session["user"]["must_change_password"] is True
+    code, text = _request(base + "/api/v1/overview", headers=new_session["headers"])
+    assert code == 403 and "首次登录必须先修改初始密码" in text
+    code, text = _request(
+        base + "/api/v1/auth/password",
+        method="POST",
+        headers=new_session["headers"],
+        data={"current_password": password, "new_password": "NewReal@2026pass"},
+    )
+    assert code == 200 and json.loads(text)["must_change_password"] is False
+    code, _ = _request(base + "/api/v1/overview", headers=new_session["headers"])
+    assert code == 200
+
+    # 不同用户名占用同一实名邮箱必须拒绝；教师无用户管理权限。
+    conflict = {**payload, "username": "another", "student_no": "2328921100"}
+    code, _ = _request(base + "/api/v1/onboarding/accounts", method="POST", headers=admin, data=conflict)
+    assert code == 400
+    code, _ = _request(base + "/api/v1/onboarding/accounts", method="POST", headers=teacher, data=payload)
+    assert code == 403
+
+
 def test_admin_user_management_password_and_audit(live):
     base = live["base"]
     admin = live["sessions"]["admin"]
@@ -832,6 +901,7 @@ def test_admin_user_management_password_and_audit(live):
     assert code == 401
     bob_new = _login(base, "bob", "BobNew@2026x")
     assert bob_new["user"]["username"] == "bob"
+    assert bob_new["user"]["must_change_password"] is True
 
     # 管理员不能停用/降级自己（且系统至少保留一个启用管理员）
     code, _ = _request(base + "/api/v1/users/admin", method="PATCH", headers=ah, data={"active": False})

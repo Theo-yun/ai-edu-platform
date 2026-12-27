@@ -40,6 +40,7 @@ AUDIT_ACTION_LABELS: dict[str, str] = {
     "auth.password_change": "修改密码",
     "auth.oauth_login": "Gitea 单点登录",
     "user.create": "新建用户",
+    "user.onboard": "开通实名账号",
     "user.update": "修改用户",
     "user.password_reset": "重置密码",
     "assessment.create": "写入测评结论",
@@ -240,6 +241,7 @@ def public_user(row: dict[str, Any]) -> dict[str, Any]:
         "active": _bool(row.get("active")),
         "auth_source": row.get("auth_source") or "local",
         "gitea_login": row.get("gitea_login"),
+        "must_change_password": _bool(row.get("must_change_password")),
         "created_at": row.get("created_at"),
         "updated_at": row.get("updated_at"),
         "last_login_at": row.get("last_login_at"),
@@ -297,6 +299,7 @@ def create_user(
     account: Any = None,
     auth_source: str = "local",
     gitea_login: str | None = None,
+    must_change_password: bool = False,
     actor: str = "system",
     actor_role: str | None = "admin",
     ip: str | None = None,
@@ -335,6 +338,7 @@ def create_user(
         "active": 1,
         "auth_source": auth_source,
         "gitea_login": normalize_username(gitea_login) if gitea_login else None,
+        "must_change_password": 1 if must_change_password else 0,
         "created_at": now,
         "updated_at": now,
         "last_login_at": None,
@@ -458,7 +462,8 @@ def admin_reset_password(
     pwd = validate_password(new_password)
     data = hash_password(pwd)
     db.execute(
-        "UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, updated_at = ? WHERE username = ?",
+        "UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, "
+        "must_change_password = 1, updated_at = ? WHERE username = ?",
         [data["hash"], data["salt"], data["iterations"], utc_now(), name],
     )
     _revoke_user_sessions(db, name)
@@ -653,7 +658,8 @@ def change_password(
         raise BadRequest("新密码不能与当前密码相同")
     data = hash_password(pwd)
     db.execute(
-        "UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, updated_at = ? WHERE username = ?",
+        "UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, "
+        "must_change_password = 0, updated_at = ? WHERE username = ?",
         [data["hash"], data["salt"], data["iterations"], utc_now(), username],
     )
     revoked = _revoke_user_sessions(db, username, keep_token_hash=keep_token_hash)

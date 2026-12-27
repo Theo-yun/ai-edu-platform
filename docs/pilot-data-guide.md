@@ -17,10 +17,11 @@
 
 1. 从教务/课程名单生成内部导入表，最少字段为 `email, account, student_no, display_name`。
 2. 先在隔离环境检查重复邮箱、重复学号、格式错误；映射不到时不猜测归属。
-3. 使用 `scripts/seed_users.py` 创建门户账号；密码随机生成、单独交给学生，首次登录要求改密。
-4. 在 Gitea 创建对应实名账号与课程组织；学生设置 `git config user.email` 为实名邮箱。
-5. 从课程模板创建项目仓库，逐仓库/组织配置 Webhook 与 Actions Secret；模板生成仓库不会继承仓库级 Secret。
-6. 用 1 个测试提交验证：`code_commit`、CI、`build_test`、自动测评、人工复核和告警全链路。
+3. 单账号推荐由管理员在门户「用户管理 → 实名开通」一次完成：系统同事务写入 `identities` 与门户用户、生成一次性初始密码，并在配置 `GITEA_ADMIN_TOKEN` 时创建同名 Gitea 账号；首次登录由服务端强制改密。
+4. 批量名单仍可先整理 `identities` 后运行 `scripts/seed_users.py`，但该脚本不适合作为真实学生的最终发密流程；发密后应要求首次改密。
+5. 在 Gitea 创建或核对对应实名账号与课程组织；学生设置 `git config user.email` 为实名邮箱。
+6. 从课程模板创建项目仓库，逐仓库/组织配置 Webhook 与 Actions Secret；模板生成仓库不会继承仓库级 Secret。
+7. 用 1 个测试提交验证：`code_commit`、CI、`build_test`、自动测评、人工复核和告警全链路。
 
 ## 3. 数据分层
 

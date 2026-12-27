@@ -1689,6 +1689,114 @@
 
   const PASSWORD_RULE = '至少 10 位，且包含大写字母、小写字母、数字、符号中的至少三类';
 
+  function showOnboardingResult(result) {
+    const labels = {
+      created: '已创建',
+      existing: '已存在',
+      updated: '已补全',
+      skipped: '已跳过',
+      failed: '失败',
+    };
+    const gitea = result.gitea || {};
+    const giteaTone = gitea.status === 'created' || gitea.status === 'existing'
+      ? 'tag-green'
+      : gitea.status === 'failed' ? 'tag-red' : 'tag-muted';
+    A.modal.open(`
+      <div class="modal-form">
+        <div class="modal-form-head">
+          <span class="card-icon">${icon('userCheck')}</span>
+          <div><h3>实名账号开通结果 · ${esc(result.username)}</h3><p class="muted small">账号已处理完成，请妥善保存初始密码。密码只在本次结果中显示一次。</p></div>
+        </div>
+        <div class="meta-grid">
+          <div><span class="meta-label">实名映射</span><strong>${esc(labels[result.identity_status] || result.identity_status || '—')}</strong></div>
+          <div><span class="meta-label">门户账号</span><strong>${esc(labels[result.portal_status] || result.portal_status || '—')}</strong></div>
+          <div><span class="meta-label">角色</span><strong>${esc(A.roleLabel(result.role))}</strong></div>
+          <div><span class="meta-label">学号 / 邮箱</span><strong class="small">${esc(result.student_no || '—')} · ${esc(result.email || '—')}</strong></div>
+          <div class="span-2"><span class="meta-label">Gitea 账号</span><span class="tag ${giteaTone}">${esc(labels[gitea.status] || gitea.status || '—')}</span><div class="cell-sub">${esc(gitea.message || '')}</div></div>
+        </div>
+        ${result.initial_password ? `<div class="readonly-note" style="margin-top:14px">${icon('key')}<span><strong>门户初始密码：</strong><code id="onboard-password">${esc(result.initial_password)}</code><br>首次登录必须修改密码；请通过安全渠道交给本人，不要投屏或写入代码仓库。</span></div>` : `<div class="readonly-note" style="margin-top:14px">${icon('info')}<span>门户账号已存在，本次未重置密码。如需补建 Gitea 账号，请先重置门户密码并提供新的初始密码。</span></div>`}
+        <div class="confirm-actions">
+          ${result.initial_password ? `<button class="btn btn-ghost" id="onboard-copy" type="button">${icon('copy')}复制初始密码</button>` : ''}
+          <button class="btn btn-primary" id="onboard-done" type="button">我已保存，关闭</button>
+        </div>
+      </div>`, { className: 'modal-md', dismissible: false });
+    const copyBtn = document.getElementById('onboard-copy');
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        const ok = await A.copy(result.initial_password);
+        A.toast(ok ? '初始密码已复制' : '复制失败，请手动选择密码', ok ? 'ok' : 'error');
+      });
+    }
+    document.getElementById('onboard-done').addEventListener('click', () => A.modal.close(true));
+  }
+
+  function openRealAccountOnboardingModal(roles, onboarding, onDone) {
+    const giteaReady = !!(onboarding && onboarding.gitea_provisioning_enabled);
+    A.modal.open(`
+      <form id="real-account-form" class="modal-form" autocomplete="off" novalidate>
+        <div class="modal-form-head">
+          <span class="card-icon">${icon('userCheck')}</span>
+          <div><h3>开通实名账号</h3><p class="muted small">一次建立实名映射、门户账号和可选 Gitea 同名账号；系统自动生成初始密码并强制首次改密。</p></div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-field"><label for="ra-username">学习账号 / Gitea 用户名 *</label><input id="ra-username" type="text" autocomplete="off" placeholder="例如 2328921001 或 zhangsan"></div>
+          <div class="form-field"><label for="ra-role">角色 *</label><select id="ra-role">${roles.map((r) => `<option value="${esc(r.role)}" ${r.role === 'student' ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-field"><label for="ra-display">真实姓名 *</label><input id="ra-display" type="text" placeholder="例如 张三"></div>
+          <div class="form-field"><label for="ra-email">实名邮箱 *</label><input id="ra-email" type="email" placeholder="name@example.edu.cn"></div>
+        </div>
+        <div class="form-grid-2">
+          <div class="form-field"><label for="ra-student-no">学号 <span id="ra-student-required">*</span></label><input id="ra-student-no" type="text" placeholder="学生账号必填，例如 2328921001"></div>
+          <div class="form-field"><label for="ra-password">指定初始密码（可选）</label><input id="ra-password" type="password" autocomplete="new-password" placeholder="留空则由系统随机生成"></div>
+        </div>
+        <div class="toolbar"><label class="field-inline"><input id="ra-gitea" type="checkbox" ${giteaReady ? 'checked' : 'disabled'}>同时创建 Gitea 同名账号</label><span class="muted small">${giteaReady ? '管理员令牌已配置，将尝试同步创建' : '当前未配置 GITEA_ADMIN_TOKEN，先创建实名映射与门户账号'}</span></div>
+        <p class="form-hint">${icon('info')}<span>${esc(PASSWORD_RULE)}。初始密码仅显示一次，首次登录会强制修改。</span></p>
+        <div id="ra-error" class="auth-error" role="alert" hidden></div>
+        <div class="confirm-actions">
+          <button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+          <button class="btn btn-primary" id="ra-submit" type="submit">开通账号</button>
+        </div>
+      </form>`, { className: 'modal-md' });
+    const form = document.getElementById('real-account-form');
+    const roleEl = document.getElementById('ra-role');
+    const requiredHint = document.getElementById('ra-student-required');
+    const errBox = document.getElementById('ra-error');
+    const submit = document.getElementById('ra-submit');
+    const syncRequired = () => { requiredHint.hidden = roleEl.value !== 'student'; };
+    roleEl.addEventListener('change', syncRequired);
+    syncRequired();
+    const fail = (msg) => { errBox.hidden = false; errBox.textContent = msg; };
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const value = (id) => (document.getElementById(id).value || '').trim();
+      const payload = {
+        username: value('ra-username').toLowerCase(),
+        role: roleEl.value,
+        display_name: value('ra-display'),
+        email: value('ra-email').toLowerCase(),
+        student_no: value('ra-student-no'),
+        initial_password: document.getElementById('ra-password').value || undefined,
+        provision_gitea: giteaReady && document.getElementById('ra-gitea').checked,
+      };
+      if (!payload.username || !payload.display_name || !payload.email) return fail('请填写学习账号、真实姓名和实名邮箱');
+      if (payload.role === 'student' && !payload.student_no) return fail('学生账号必须填写学号');
+      errBox.hidden = true;
+      submit.disabled = true;
+      submit.textContent = '正在开通…';
+      try {
+        const result = await A.api('/api/v1/onboarding/accounts', { method: 'POST', body: payload });
+        if (onDone) onDone();
+        showOnboardingResult(result);
+      } catch (err) {
+        fail(err && err.message ? err.message : '开通失败');
+        submit.disabled = false;
+        submit.textContent = '开通账号';
+      }
+    });
+    setTimeout(() => document.getElementById('ra-username').focus(), 30);
+  }
+
   function openUserCreateModal(roles, onDone) {
     A.modal.open(`
       <form id="user-create-form" class="modal-form" autocomplete="off" novalidate>
@@ -1936,7 +2044,7 @@
             title: '用户列表',
             desc: '分配角色、重置密码或停用账号；停用或变更角色后该用户需重新登录',
             iconName: 'settings',
-            right: `<button class="btn btn-primary btn-sm" id="user-new" type="button">${icon('plus')}新建用户</button>`,
+            right: `<div class="row-actions"><button class="btn btn-soft btn-sm" id="user-onboard" type="button">${icon('userCheck')}实名开通</button><button class="btn btn-primary btn-sm" id="user-new" type="button">${icon('plus')}新建用户</button></div>`,
           })}
           <div class="toolbar user-toolbar">
             <div class="search-box">
@@ -2009,7 +2117,7 @@
             <td>${roleBadge(u.role)}</td>
             <td>${u.account ? `<span class="mono">${esc(u.account)}</span>` : '<span class="muted">—</span>'}${u.student_no ? `<div class="cell-sub">学号 ${esc(u.student_no)}</div>` : ''}</td>
             <td class="small">${u.email ? esc(u.email) : '<span class="muted">未填写</span>'}<div class="cell-sub">记录 ${A.fmtNum(u.signals)} · 测评 ${A.fmtNum(u.assessments)}</div></td>
-            <td>${u.active ? '<span class="status-dot is-on"><i></i>已启用</span>' : '<span class="status-dot is-off"><i></i>已停用</span>'}</td>
+            <td>${u.active ? '<span class="status-dot is-on"><i></i>已启用</span>' : '<span class="status-dot is-off"><i></i>已停用</span>'}${u.must_change_password ? ' <span class="tag tag-blue">待首次改密</span>' : ''}</td>
             <td class="small muted">${u.last_login_at ? esc(A.fmtFull(u.last_login_at)) : '从未登录'}</td>
             <td class="col-actions">
               <div class="row-actions">
@@ -2024,6 +2132,7 @@
 
       paint();
 
+      root.querySelector('#user-onboard').addEventListener('click', () => openRealAccountOnboardingModal(roles, data.onboarding || {}, reload));
       root.querySelector('#user-new').addEventListener('click', () => openUserCreateModal(roles, reload));
       root.querySelector('#user-search').addEventListener('input', (e) => {
         query = e.target.value;

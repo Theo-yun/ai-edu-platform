@@ -215,6 +215,47 @@ class GiteaAdapter:
             return None
         return GiteaClient(base_url, token, timeout=3.0).repo_exists(owner, repo)
 
+    def provision_account(
+        self,
+        username: str,
+        email: str,
+        full_name: str,
+        password: str,
+    ) -> dict[str, str]:
+        """使用独立管理员令牌创建 Gitea 实名账号；失败不抛出，由门户返回明确状态。"""
+        base_url = os.environ.get("GITEA_BASE_URL", "").strip()
+        token = os.environ.get("GITEA_ADMIN_TOKEN", "").strip()
+        if not base_url or not token:
+            return {
+                "status": "skipped",
+                "message": "未配置 GITEA_ADMIN_TOKEN，仅创建了实名映射和门户账号",
+            }
+        try:
+            client = GiteaClient(base_url, token, timeout=8.0)
+            if not password:
+                try:
+                    existing = client._get_json(
+                        f"/api/v1/users/{urllib.parse.quote(username, safe='')}"
+                    )
+                except urllib.error.HTTPError as exc:
+                    if exc.code == 404:
+                        return {
+                            "status": "skipped",
+                            "message": "门户与实名账号已存在；补建 Gitea 账号需提供新的初始密码",
+                        }
+                    raise
+                if isinstance(existing, dict) and str(existing.get("login") or "").lower() == username.lower():
+                    return {"status": "existing", "message": "Gitea 同名账号已存在"}
+                return {"status": "failed", "message": "Gitea 用户查询结果异常"}
+            return client.admin_create_user(
+                username,
+                email,
+                full_name,
+                password,
+            )
+        except Exception as exc:  # noqa: BLE001 开户接口必须返回可重试状态，不能泄露凭据
+            return {"status": "failed", "message": f"Gitea 开户失败：{type(exc).__name__}"}
+
     # -- REST API 回补 ------------------------------------------------------
     def backfill(self, client: "GiteaClient", owner: str, repo: str, since: str | None = None, max_pages: int = 3) -> IngestResult:
         events: list[Event] = []
@@ -295,6 +336,52 @@ class GiteaClient:
             return False if exc.code == 404 else None
         except (urllib.error.URLError, TimeoutError, OSError, ValueError):
             return None
+
+    def admin_create_user(
+        self,
+        username: str,
+        email: str,
+        full_name: str,
+        password: str,
+    ) -> dict[str, str]:
+        payload = {
+            "username": username,
+            "email": email,
+            "full_name": full_name,
+            "password": password,
+            "must_change_password": True,
+            "send_notify": False,
+        }
+        request = urllib.request.Request(
+            self.base_url + "/api/v1/admin/users",
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+            method="POST",
+            headers={
+                "Authorization": f"token {self.token}",
+                "Accept": "application/json",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                response.read()
+                if response.status in (200, 201):
+                    return {"status": "created", "message": "Gitea 账号已创建"}
+        except urllib.error.HTTPError as exc:
+            if exc.code in (409, 422):
+                try:
+                    existing = self._get_json(f"/api/v1/users/{urllib.parse.quote(username, safe='')}")
+                except urllib.error.HTTPError:
+                    existing = None
+                if isinstance(existing, dict) and str(existing.get("login") or "").lower() == username.lower():
+                    return {"status": "existing", "message": "Gitea 同名账号已存在，未重置其密码"}
+            return {
+                "status": "failed",
+                "message": f"Gitea 开户失败（HTTP {exc.code}）",
+            }
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return {"status": "failed", "message": f"Gitea 暂不可达：{type(exc).__name__}"}
+        return {"status": "failed", "message": "Gitea 未返回预期响应"}
 
     def list_commits(self, owner: str, repo: str, since: str | None = None, max_pages: int = 3, limit: int = 50) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []

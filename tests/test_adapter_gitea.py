@@ -1,5 +1,6 @@
 """Gitea Webhook 适配器：签名校验、幂等、信号产出。"""
 
+import json
 import urllib.error
 
 from conftest import WEBHOOK_SECRET, commit, post_webhook, push_payload, workflow_run_payload
@@ -72,3 +73,47 @@ def test_gitea_repo_availability_distinguishes_missing_from_outage(monkeypatch):
 
     monkeypatch.setattr(client, "_get_json", outage)
     assert client.repo_exists("class", "project") is None
+
+
+def test_gitea_admin_create_user_sends_must_change_password(monkeypatch):
+    captured = {}
+
+    class Response:
+        status = 201
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def fake_urlopen(request, timeout):
+        captured["request"] = request
+        captured["timeout"] = timeout
+        return Response()
+
+    monkeypatch.setattr("packages.adapters.gitea.urllib.request.urlopen", fake_urlopen)
+    client = GiteaClient("http://gitea.invalid", "admin-token")
+    result = client.admin_create_user("newuser", "newuser@stu.edu.cn", "新用户", "Init@2026pass")
+    assert result["status"] == "created"
+    payload = json.loads(captured["request"].data.decode("utf-8"))
+    assert payload == {
+        "username": "newuser",
+        "email": "newuser@stu.edu.cn",
+        "full_name": "新用户",
+        "password": "Init@2026pass",
+        "must_change_password": True,
+        "send_notify": False,
+    }
+    assert captured["request"].headers["Authorization"] == "token admin-token"
+
+
+def test_gitea_provision_account_is_skipped_without_admin_token(db, monkeypatch):
+    monkeypatch.setenv("GITEA_BASE_URL", "http://gitea.invalid")
+    monkeypatch.delenv("GITEA_ADMIN_TOKEN", raising=False)
+    result = GiteaAdapter(db).provision_account("newuser", "newuser@stu.edu.cn", "新用户", "Init@2026pass")
+    assert result["status"] == "skipped"
+    assert "GITEA_ADMIN_TOKEN" in result["message"]

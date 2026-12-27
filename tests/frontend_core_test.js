@@ -59,6 +59,16 @@ assert.match(modalRule, /animation:\s*modalIn\b/);
 assert.doesNotMatch(modalRule, /animation:\s*fadeUp\b/);
 assert.match(appCss, /@keyframes modalIn\s*\{[\s\S]*?translate\(-50%,\s*6px\)[\s\S]*?translate\(-50%,\s*0\)/);
 
+// 实名开通必须包含强制改密、不可误关结果框和统一开通接口。
+const appJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'assets', 'app.js'), 'utf8');
+const coreJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'assets', 'core.js'), 'utf8');
+const viewsJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'assets', 'views.js'), 'utf8');
+assert.match(appJs, /must_change_password/);
+assert.match(appJs, /dismissible:\s*!force/);
+assert.match(coreJs, /close\(force = false\)/);
+assert.match(viewsJs, /\/api\/v1\/onboarding\/accounts/);
+assert.match(viewsJs, /实名开通/);
+
 (async () => {
   global.fetch = async () => { throw new TypeError('fetch failed'); };
   await assert.rejects(() => A.api('/api/v1/healthz'), /无法连接服务/);

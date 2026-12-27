@@ -130,6 +130,17 @@
       });
       A.setSession(data);
       if (form) form.reset();
+      if (data.user && data.user.must_change_password) {
+        authError('首次登录必须先修改初始密码');
+        openPasswordModal({
+          force: true,
+          onSuccess: () => {
+            enterApp();
+            A.toast(`欢迎，${data.user.display_name || data.user.username}`);
+          },
+        });
+        return;
+      }
       enterApp();
       A.toast(`欢迎，${(data.user && (data.user.display_name || data.user.username)) || username}`);
     } catch (err) {
@@ -162,7 +173,7 @@
     showAuth({ message: '已安全退出，请重新登录' });
   }
 
-  function openPasswordModal() {
+  function openPasswordModal({ force = false, onSuccess = null } = {}) {
     const user = A.state.user;
     if (!user) return;
     if (user.auth_source !== 'local') {
@@ -179,7 +190,7 @@
       <form id="pwd-form" class="modal-form" autocomplete="off" novalidate>
         <div class="modal-form-head">
           <span class="card-icon">${icon('key')}</span>
-          <div><h3>修改密码</h3><p class="muted small">修改后其他设备上的会话会立即失效</p></div>
+          <div><h3>${force ? '首次登录必须修改密码' : '修改密码'}</h3><p class="muted small">${force ? '修改初始密码后才能进入平台；其他设备上的会话会立即失效' : '修改后其他设备上的会话会立即失效'}</p></div>
         </div>
         <input type="text" name="username" value="${esc(user.username)}" autocomplete="username" readonly hidden>
         <div class="form-field">
@@ -196,10 +207,10 @@
         </div>
         <div id="pwd-error" class="auth-error" hidden></div>
         <div class="confirm-actions">
-          <button class="btn btn-ghost" type="button" data-modal-close>取消</button>
+          ${force ? '' : '<button class="btn btn-ghost" type="button" data-modal-close>取消</button>'}
           <button class="btn btn-primary" type="submit" id="pwd-submit">确认修改</button>
         </div>
-      </form>`, { className: 'modal-sm' });
+      </form>`, { className: 'modal-sm', dismissible: !force });
     const form = document.getElementById('pwd-form');
     const errBox = document.getElementById('pwd-error');
     const submit = document.getElementById('pwd-submit');
@@ -216,8 +227,10 @@
       submit.textContent = '正在修改…';
       try {
         await A.api('/api/v1/auth/password', { method: 'POST', body: { current_password: current, new_password: next } });
-        A.modal.close();
+        if (A.state.user) A.state.user.must_change_password = false;
+        A.modal.close(true);
         A.toast('密码已修改，其他设备的会话已失效');
+        if (typeof onSuccess === 'function') onSuccess();
       } catch (err) {
         fail(err && err.message ? err.message : '修改失败');
       } finally {
@@ -656,7 +669,12 @@
 
     const me = await A.authMe();
     if (me && me.authenticated) {
-      enterApp();
+      if (me.user && me.user.must_change_password) {
+        showAuth({ message: '首次登录必须先修改初始密码', tone: 'info' });
+        openPasswordModal({ force: true, onSuccess: enterApp });
+      } else {
+        enterApp();
+      }
     } else {
       const params = new URLSearchParams(location.search);
       const err = params.get('auth_error');

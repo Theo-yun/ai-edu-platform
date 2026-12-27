@@ -157,6 +157,7 @@ SQLITE_DDL = [
         active INTEGER NOT NULL DEFAULT 1,
         auth_source TEXT NOT NULL DEFAULT 'local',
         gitea_login TEXT,
+        must_change_password INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         last_login_at TEXT
@@ -407,6 +408,19 @@ class Database:
             ):
                 if column not in existing:
                     conn.execute(f"ALTER TABLE exam_questions ADD COLUMN {column} {definition}")
+            if is_postgres:
+                user_columns = {
+                    row["column_name"]
+                    for row in conn.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = ?",
+                        ["users"],
+                    ).fetchall()
+                }
+            else:
+                user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
+            if "must_change_password" not in user_columns:
+                conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
             for stmt in COMMON_INDEXES:
                 conn.execute(stmt)
 

@@ -88,6 +88,7 @@ from .exams import (
     submit_attempt,
 )
 from .metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY
+from .onboarding import onboarding_gitea_enabled, provision_real_account
 from .service import (
     BadRequest,
     NotFound,
@@ -120,6 +121,7 @@ STATIC_MIME = {
 }
 SESSION_COOKIE = "ai_edu_session"
 WRITE_METHODS = {"POST", "PATCH", "PUT", "DELETE"}
+PASSWORD_CHANGE_ALLOWED = {"auth_me", "auth_logout", "auth_password"}
 
 # (method, regex, template, handler_name)
 ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
@@ -159,6 +161,7 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/results$"), "/api/v1/exams/{exam_id}/results", "exam_results"),
     ("GET", re.compile(r"^/api/v1/users$"), "/api/v1/users", "users_list"),
     ("POST", re.compile(r"^/api/v1/users$"), "/api/v1/users", "users_create"),
+    ("POST", re.compile(r"^/api/v1/onboarding/accounts$"), "/api/v1/onboarding/accounts", "onboarding_create"),
     ("PATCH", re.compile(r"^/api/v1/users/(?P<username>[A-Za-z0-9._\-]+)$"), "/api/v1/users/{username}", "user_update"),
     ("POST", re.compile(r"^/api/v1/users/(?P<username>[A-Za-z0-9._\-]+)/password$"), "/api/v1/users/{username}/password", "user_reset_password"),
     ("GET", re.compile(r"^/api/v1/audit$"), "/api/v1/audit", "audit_list"),
@@ -216,6 +219,7 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "exam_results": ("exams.manage",),
     "users_list": ("users.manage",),
     "users_create": ("users.manage",),
+    "onboarding_create": ("users.manage",),
     "user_update": ("users.manage",),
     "user_reset_password": ("users.manage",),
     "audit_list": ("audit.read",),
@@ -397,6 +401,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._load_session(required=True)
                 elif handler_name in AUTH_OPTIONAL:
                     self._load_session(required=False)
+                if (
+                    self.current_user is not None
+                    and self.current_user.get("must_change_password")
+                    and handler_name not in PASSWORD_CHANGE_ALLOWED
+                ):
+                    raise Forbidden("首次登录必须先修改初始密码")
                 # 2) CSRF：会话型写请求必须携带与会话绑定的令牌
                 if method in WRITE_METHODS and handler_name not in CSRF_EXEMPT:
                     if self.current_session is not None:
@@ -526,6 +536,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/v1/users",
                     "/api/v1/users/{username}",
                     "/api/v1/users/{username}/password",
+                    "/api/v1/onboarding/accounts",
                     "/api/v1/audit",
                 ],
             },
@@ -575,6 +586,9 @@ class Handler(BaseHTTPRequestHandler):
                     for role, label in ROLE_LABELS.items()
                 ],
                 "permission_catalog": PERMISSION_CATALOG,
+                "onboarding": {
+                    "gitea_provisioning_enabled": onboarding_gitea_enabled(),
+                },
             },
         )
         return 200
@@ -628,7 +642,14 @@ class Handler(BaseHTTPRequestHandler):
             keep_token_hash=self.current_token_hash,
             ip=self._client_ip(),
         )
-        self._json(200, {"ok": True, "message": "密码已修改，其他设备的会话已失效"})
+        self._json(
+            200,
+            {
+                "ok": True,
+                "message": "密码已修改，其他设备的会话已失效",
+                "must_change_password": False,
+            },
+        )
         return 200
 
     def handle_auth_gitea_login(self, query) -> int:
@@ -953,6 +974,20 @@ class Handler(BaseHTTPRequestHandler):
         )
         self._json(201, user)
         return 201
+
+    def handle_onboarding_create(self, query) -> int:
+        payload = self._read_json()
+        result = provision_real_account(
+            self.db,
+            payload,
+            self._adapter(),
+            actor=self.current_user["username"],
+            actor_role=self.current_user["role"],
+            ip=self._client_ip(),
+            provision_gitea=payload.get("provision_gitea", True) is not False,
+        )
+        self._json(201 if result["portal_status"] == "created" else 200, result)
+        return 201 if result["portal_status"] == "created" else 200
 
     def handle_user_update(self, username: str, query) -> int:
         payload = self._read_json()
