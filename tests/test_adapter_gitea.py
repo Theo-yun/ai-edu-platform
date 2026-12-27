@@ -197,3 +197,34 @@ def test_ensure_assignment_repo_installs_webhook_and_action_secrets(db, monkeypa
         ("secret", "AI_EDU_WEBHOOK_SECRET", "webhook-secret"),
         ("secret", "STUDENT_EMAIL", "hcyyyx1990027@gmail.com"),
     ]
+
+
+def test_gitea_adapter_resolves_only_configured_domain_noreply_email(db, monkeypatch):
+    monkeypatch.setenv("GITEA_ROOT_URL", "https://git.class2301.edu.cn/")
+    monkeypatch.setenv("GITEA_BASE_URL", "http://gitea.invalid")
+    monkeypatch.setenv("GITEA_ADMIN_TOKEN", "admin-token")
+    requested = []
+    monkeypatch.setattr(
+        GiteaClient,
+        "_get_json",
+        lambda self, path, params=None: (
+            requested.append(path)
+            or {"login": "theo", "email": "hcyyyx1990027@gmail.com"}
+        ),
+    )
+    adapter = GiteaAdapter(db, secret=WEBHOOK_SECRET)
+    payload = push_payload(
+        [commit("noreply1", "theo@noreply.git.class2301.edu.cn")],
+        repo="theo/project-a",
+    )
+    events = adapter.to_events("push", payload, "delivery-noreply")
+    assert events[0].payload["commits"][0]["author_email"] == "hcyyyx1990027@gmail.com"
+    assert requested == ["/api/v1/users/theo"]
+
+    spoof = push_payload(
+        [commit("noreply2", "theo@noreply.evil.example")],
+        repo="theo/project-a",
+    )
+    spoof_events = adapter.to_events("push", spoof, "delivery-spoof")
+    assert spoof_events[0].payload["commits"][0]["author_email"] == "theo@noreply.evil.example"
+    assert requested == ["/api/v1/users/theo"]

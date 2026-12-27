@@ -85,6 +85,37 @@ class GiteaAdapter:
     def __init__(self, db: Database, secret: str | None = None):
         self.db = db
         self.secret = (secret if secret is not None else os.environ.get("AI_EDU_WEBHOOK_SECRET", "")).strip()
+        self._noreply_cache: dict[str, str] = {}
+
+    def _resolve_noreply_email(self, email: str | None) -> str:
+        """把当前 Gitea 域名生成的 noreply 作者邮箱安全反查为账号真实邮箱。"""
+        normalized = str(email or "").strip().lower()
+        if not normalized:
+            return ""
+        if normalized in self._noreply_cache:
+            return self._noreply_cache[normalized]
+        root_url = os.environ.get("GITEA_ROOT_URL", "").strip()
+        hostname = urllib.parse.urlparse(root_url).hostname if root_url else None
+        suffix = f"@noreply.{hostname}".lower() if hostname else ""
+        login, sep, _domain = normalized.partition("@")
+        if not suffix or not sep or not normalized.endswith(suffix) or not login:
+            self._noreply_cache[normalized] = normalized
+            return normalized
+        base_url = os.environ.get("GITEA_BASE_URL", "").strip()
+        token = os.environ.get("GITEA_ADMIN_TOKEN", "").strip()
+        if not base_url or not token:
+            return normalized
+        try:
+            user = GiteaClient(base_url, token, timeout=5.0)._get_json(
+                f"/api/v1/users/{urllib.parse.quote(login, safe='')}"
+            )
+        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError, ValueError):
+            return normalized
+        actual = str(user.get("email") or "").strip().lower() if isinstance(user, dict) else ""
+        if actual:
+            self._noreply_cache[normalized] = actual
+            return actual
+        return normalized
 
     # -- Webhook 实时入口 ---------------------------------------------------
     def to_events(self, gitea_event: str, payload: dict[str, Any], delivery_id: str = "") -> list[Event]:
@@ -94,7 +125,11 @@ class GiteaAdapter:
             if str(payload.get("after", "")).strip("0") == "":
                 return []  # 删除分支
             branch = str(payload.get("ref", "")).removeprefix("refs/heads/")
-            commits = [_normalize_commit(c) for c in payload.get("commits") or []]
+            commits = []
+            for raw_commit in payload.get("commits") or []:
+                normalized = _normalize_commit(raw_commit)
+                normalized["author_email"] = self._resolve_noreply_email(normalized["author_email"])
+                commits.append(normalized)
             commits = [c for c in commits if c["sha"]]
             if not commits:
                 return []
@@ -102,7 +137,7 @@ class GiteaAdapter:
                 event_type=EVENT_COMMIT_PUSHED,
                 source=SOURCE,
                 occurred_at=commits[-1]["timestamp"],
-                actor_email=(payload.get("pusher") or sender).get("email"),
+                actor_email=self._resolve_noreply_email((payload.get("pusher") or sender).get("email")),
                 payload={
                     "repo": repo,
                     "branch": branch,
@@ -140,11 +175,13 @@ class GiteaAdapter:
             run_id = str(run.get("id") or payload.get("id") or "")
             head_commit = run.get("head_commit") or {}
             head_author = head_commit.get("author") or {}
+            sender_email = self._resolve_noreply_email(sender.get("email"))
+            author_email = self._resolve_noreply_email(head_author.get("email"))
             event = Event(
                 event_type=EVENT_CI_COMPLETED,
                 source=SOURCE,
                 occurred_at=finished,
-                actor_email=sender.get("email") or head_author.get("email"),
+                actor_email=sender_email or author_email,
                 payload={
                     "repo": repo,
                     "run_id": run_id,
@@ -155,8 +192,8 @@ class GiteaAdapter:
                     "started_at": started,
                     "finished_at": finished,
                     "duration_ms": duration_ms,
-                    "actor_email": (sender.get("email") or "").lower(),
-                    "commit_author_email": (head_author.get("email") or "").lower(),
+                    "actor_email": sender_email,
+                    "commit_author_email": author_email,
                     "delivery_id": delivery_id,
                 },
                 source_ref=f"{repo}:run:{run_id}:{action}",
@@ -318,6 +355,7 @@ class GiteaAdapter:
         full_name = f"{owner}/{repo}"
         for commit in client.list_commits(owner, repo, since=since, max_pages=max_pages):
             normalized = _normalize_commit(commit)
+            normalized["author_email"] = self._resolve_noreply_email(normalized["author_email"])
             if not normalized["sha"]:
                 continue
             events.append(
