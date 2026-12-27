@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
-from .assignments import list_assignments, prepare_assignment_repos, save_assignment
+from .assignments import assignment_audience, list_assignments, prepare_assignment_repos, save_assignment
 from .auth import (
     AUDIT_ACTION_LABELS,
     admin_reset_password,
@@ -151,6 +151,7 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/assessments/(?P<assessment_id>[A-Za-z0-9._\-]+)$"), "/api/v1/assessments/{assessment_id}", "get_assessment"),
     ("GET", re.compile(r"^/api/v1/assignments$"), "/api/v1/assignments", "assignments_list"),
     ("POST", re.compile(r"^/api/v1/assignments$"), "/api/v1/assignments", "assignment_save"),
+    ("GET", re.compile(r"^/api/v1/assignments/audience$"), "/api/v1/assignments/audience", "assignment_audience"),
     ("POST", re.compile(r"^/api/v1/assignments/(?P<assignment_id>[A-Za-z0-9._\-]+)/repos$"), "/api/v1/assignments/{assignment_id}/repos", "assignment_prepare_repos"),
     ("GET", re.compile(r"^/api/v1/exams/?$"), "/api/v1/exams", "exams_list"),
     ("GET", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/attempts/current$"), "/api/v1/exams/{exam_id}/attempts/current", "exam_attempt_current"),
@@ -212,6 +213,7 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "get_assessment": ("assessments.read",),
     "assignments_list": ("assignments.read",),
     "assignment_save": ("assignments.manage",),
+    "assignment_audience": ("assignments.manage",),
     "assignment_prepare_repos": ("assignments.manage",),
     "exam_questions": ("exams.read",),
     "exam_submit": ("exams.submit",),
@@ -539,6 +541,7 @@ class Handler(BaseHTTPRequestHandler):
                     "/api/v1/accounts/{account}",
                     "/api/v1/assessments",
                     "/api/v1/assignments",
+                    "/api/v1/assignments/audience",
                     "/api/v1/assignments/{assignment_id}/repos",
                     "/api/v1/exams/{id}/questions",
                     "/api/v1/exams/{id}/submit",
@@ -857,6 +860,10 @@ class Handler(BaseHTTPRequestHandler):
         self._json(200, {"count": len(rows), "items": rows})
         return 200
 
+    def handle_assignment_audience(self, query) -> int:
+        self._json(200, assignment_audience(self.db))
+        return 200
+
     def handle_assignment_save(self, query) -> int:
         payload = self._read_json()
         record = save_assignment(self.db, payload, actor=self.current_user["username"])
@@ -871,6 +878,9 @@ class Handler(BaseHTTPRequestHandler):
                 "title": record["title"],
                 "repo_name": record["repo_name"],
                 "published": record["published"],
+                "audience_type": record["audience_type"],
+                "class_name": record.get("class_name"),
+                "assigned": record["stats"]["assigned"],
             },
         )
         self._json(200, record)
@@ -1082,6 +1092,7 @@ class Handler(BaseHTTPRequestHandler):
             email=payload.get("email"),
             display_name=payload.get("display_name"),
             student_no=payload.get("student_no"),
+            class_name=payload.get("class_name"),
             account=payload.get("account"),
             actor=self.current_user["username"],
             actor_role=self.current_user["role"],

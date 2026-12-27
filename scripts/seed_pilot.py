@@ -283,6 +283,7 @@ def step_accounts(db: Database, gitea: GiteaClient, accounts: list[dict], passwo
                 email=a["email"],
                 display_name=a["display_name"],
                 student_no=a["student_no"],
+                class_name="2301班",
                 account=a["account"],
                 actor="pilot-seed",
                 actor_role="system",

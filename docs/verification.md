@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **114 passed** |
+| 自动化测试 | `python -m pytest` | **115 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -91,6 +91,7 @@
 29. PostgreSQL 增量物化兼容：修复 `_ConnectionProxy.executemany()` 错误调用 psycopg Connection 的问题，改为在 cursor 上执行；测试 fake 明确移除 Connection.executemany，防止只通过 SQLite 的行为掩盖 PostgreSQL 缺陷。
 30. Gitea 网页提交实名映射：Gitea 网页编辑生成的 `login@noreply.<已配置域名>` 邮箱由适配器调用 Gitea 管理员 API 反查该用户真实邮箱，再交给核心按 `identities.email` 精确映射；非当前 Gitea 域名的 noreply 邮箱不会反查，防伪造。历史已入库 noreply 事件不可改写，回补时追加新的纠正事件及幂等键，核心仍按同一 `signal_id` 生成 `code_commit`。WSL 回补 `theo/project-a` 后 `inserted=3`，生成 3 条归属 `theo` 的 `code_commit`；作业统计为 submitted=1 / graded=1；测评因两次 exit code 5 且无失败签名按规则为 `UNDETERMINED` 人工复核。
 31. 作业 CI 内网化与门户状态联动：Python/C++ 模板仓库拉取改为直接访问内网 `http://gitea:3000`，构建产物改为本地校验与 SHA-256 记录，并用契约测试禁止任何 `http(s)://` 外部 Action。上报步骤优先读取仓库已配置的 `STUDENT_EMAIL` Secret，避免平台为修复流水线产生的管理员提交把判分结果归到空账号。交付备份 `backups/opt10-ci-artifacts-20261227-160019.tar.gz`、`backups/opt11-ci-report-identity-20261227-160222.tar.gz`；WSL 在线工作流备份到 `backups/opt10-ci-artifacts-20261227T080035Z`、`backups/opt11-ci-report-identity-20261227T080230Z`。真实运行 run 82 全部成功，新 `build_test` 归属 `theo`，自动判分 `ci-theo-project-a-f576f2737d15` 为 `PASS`；`hw-f7a6fa8f1c` 统计为 assigned=56 / submitted=1 / graded=1 / passed=1。
+32. 作业派发对象精确化：门户用户增加 `class_name`，新增 `GET /api/v1/assignments/audience` 返回在读班级和学生；作业支持“全体在读学生 / 按班级 / 指定学生多选”三种派发方式，`assignment_targets` 固化实际派发名单。学生只看到派给自己的已发布作业；教师提交、测评、通过人数均只统计派发名单；准备仓库默认也只处理该名单。旧作业升级时按原全体学生补齐，不改变历史口径。WSL 部署前备份源码和 PostgreSQL 到 `backups/opt12-assignment-audience-20261227T081855Z`；现有 55 个演示学生归入 `2301班`，`theo` 保留为 `未分班`。运行态实测班级派发 assigned=55，指定 `theo` 后 assigned=1、target_accounts=`["theo"]`；临时验证作业已清理，部署后 `demo_check.sh` **37/37**。
 
 ## 5. 明确未覆盖或不可外推的边界
 

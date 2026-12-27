@@ -10,6 +10,7 @@ from typing import Any
 from .auth import (
     audit,
     hash_password,
+    normalize_class_name,
     normalize_username,
     validate_password,
     validate_role,
@@ -54,6 +55,7 @@ def provision_real_account(
     email = str(payload.get("email") or "").strip().lower()
     display_name = str(payload.get("display_name") or "").strip()
     student_no = str(payload.get("student_no") or "").strip()
+    class_name = normalize_class_name(payload.get("class_name")) if role == "student" else None
     if not email or not EMAIL_RE.match(email):
         raise BadRequest("实名邮箱格式无效")
     if not display_name:
@@ -119,30 +121,38 @@ def provision_real_account(
                 conn.execute("DELETE FROM auth_sessions WHERE username = ?", [username])
                 conn.execute(
                     "UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, "
-                    "display_name = ?, student_no = ?, must_change_password = 1, updated_at = ? WHERE username = ?",
+                    "display_name = ?, student_no = ?, class_name = ?, must_change_password = 1, "
+                    "updated_at = ? WHERE username = ?",
                     [
                         pwd_data["hash"],
                         pwd_data["salt"],
                         pwd_data["iterations"],
                         display_name,
                         student_no or user_row.get("student_no"),
+                        class_name or user_row.get("class_name"),
                         now,
                         username,
                     ],
                 )
                 portal_password = initial_password
                 portal_password_updated = True
+            elif class_name and class_name != user_row.get("class_name"):
+                conn.execute(
+                    "UPDATE users SET class_name = ?, updated_at = ? WHERE username = ?",
+                    [class_name, now, username],
+                )
         else:
             conn.execute(
                 "INSERT INTO users "
-                "(username, email, display_name, student_no, account, role, password_hash, password_salt, "
+                "(username, email, display_name, student_no, class_name, account, role, password_hash, password_salt, "
                 "password_iterations, active, auth_source, gitea_login, must_change_password, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'local', NULL, 1, ?, ?)",
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 'local', NULL, 1, ?, ?)",
                 [
                     username,
                     email,
                     display_name,
                     student_no or None,
+                    class_name,
                     username,
                     role,
                     pwd_data["hash"],
@@ -190,6 +200,7 @@ def provision_real_account(
         "email": email,
         "display_name": display_name,
         "student_no": student_no or None,
+        "class_name": class_name,
         "role": role,
         "identity_status": "created" if identity_created else ("updated" if identity_completed else "existing"),
         "portal_status": "created" if portal_created else "existing",

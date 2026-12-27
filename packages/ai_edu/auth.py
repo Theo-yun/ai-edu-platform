@@ -102,6 +102,13 @@ def validate_role(role: Any) -> str:
     return value
 
 
+def normalize_class_name(raw: Any) -> str | None:
+    value = " ".join(str(raw or "").split())
+    if len(value) > 80:
+        raise BadRequest("班级名称不超过 80 个字符")
+    return value or None
+
+
 def validate_password(password: Any) -> str:
     value = str(password or "")
     if len(value) < 10:
@@ -238,6 +245,7 @@ def public_user(row: dict[str, Any]) -> dict[str, Any]:
         "email": row.get("email"),
         "display_name": row.get("display_name") or row["username"],
         "student_no": row.get("student_no"),
+        "class_name": row.get("class_name"),
         "account": row.get("account"),
         "role": role,
         "role_label": ROLE_LABELS.get(role, role),
@@ -299,6 +307,7 @@ def create_user(
     email: Any = None,
     display_name: Any = None,
     student_no: Any = None,
+    class_name: Any = None,
     account: Any = None,
     auth_source: str = "local",
     gitea_login: str | None = None,
@@ -333,6 +342,7 @@ def create_user(
         "email": str(email).strip().lower() if email else None,
         "display_name": str(display_name).strip() if display_name else name,
         "student_no": str(student_no).strip() if student_no else None,
+        "class_name": normalize_class_name(class_name),
         "account": account_value,
         "role": role_value,
         "password_hash": pwd_data["hash"] if pwd_data else None,
@@ -385,7 +395,7 @@ def update_user(
     row = _user_row(db, name)
     if not row:
         raise NotFound(f"用户 {username} 不存在")
-    allowed = {"email", "display_name", "student_no", "account", "role", "active"}
+    allowed = {"email", "display_name", "student_no", "class_name", "account", "role", "active"}
     unknown = set(patch.keys()) - allowed
     if unknown:
         raise BadRequest(f"不支持修改字段：{', '.join(sorted(unknown))}")
@@ -406,10 +416,13 @@ def update_user(
                 raise BadRequest(f"学习账号 {account_value} 已绑定其他用户")
         updates["account"] = account_value
         changes["account"] = {"from": row.get("account"), "to": account_value}
-    for key in ("email", "display_name", "student_no"):
+    for key in ("email", "display_name", "student_no", "class_name"):
         if key in patch:
             raw = patch[key]
-            value = str(raw).strip() if raw is not None and str(raw).strip() else None
+            if key == "class_name":
+                value = normalize_class_name(raw)
+            else:
+                value = str(raw).strip() if raw is not None and str(raw).strip() else None
             if key == "email" and value:
                 value = value.lower()
             updates[key] = value

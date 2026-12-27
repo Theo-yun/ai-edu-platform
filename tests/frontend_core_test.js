@@ -69,10 +69,16 @@ assert.match(coreJs, /close\(force = false\)/);
 assert.match(viewsJs, /\/api\/v1\/onboarding\/accounts/);
 assert.match(viewsJs, /实名开通/);
 assert.match(viewsJs, /\/api\/v1\/assignments/);
+assert.match(viewsJs, /\/api\/v1\/assignments\/audience/);
 assert.match(viewsJs, /派发新作业/);
 assert.match(viewsJs, /我的作业/);
 assert.match(viewsJs, /准备学生仓库/);
+assert.match(viewsJs, /data-student-account/);
+assert.match(viewsJs, /audience_type/);
+assert.match(viewsJs, /指定学生（可多选）/);
 assert.match(viewsJs, /\/repos`, \{ method: 'POST'/);
+assert.match(appCss, /\.audience-students\s*\{[\s\S]*?max-height:/);
+assert.match(appCss, /\.form-field \.audience-student input\[type="checkbox"\]/);
 
 (async () => {
   global.fetch = async () => { throw new TypeError('fetch failed'); };

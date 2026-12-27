@@ -91,9 +91,18 @@ SQLITE_DDL = [
         language TEXT NOT NULL DEFAULT 'python',
         due_at TEXT NOT NULL,
         published INTEGER NOT NULL DEFAULT 1,
+        audience_type TEXT NOT NULL DEFAULT 'all',
+        class_name TEXT,
         created_by TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS assignment_targets (
+        assignment_id TEXT NOT NULL,
+        account TEXT NOT NULL,
+        PRIMARY KEY (assignment_id, account)
     )
     """,
     """
@@ -163,6 +172,7 @@ SQLITE_DDL = [
         email TEXT,
         display_name TEXT,
         student_no TEXT,
+        class_name TEXT,
         account TEXT,
         role TEXT NOT NULL DEFAULT 'student',
         password_hash TEXT,
@@ -231,6 +241,7 @@ COMMON_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_exam_attempts_user_status ON exam_attempts(exam_id, username, status)",
     "CREATE INDEX IF NOT EXISTS idx_assessment_jobs_claim ON assessment_jobs(status, available_at, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(published, due_at)",
+    "CREATE INDEX IF NOT EXISTS idx_assignment_targets_account ON assignment_targets(account)",
 ]
 
 POSTGRES_DDL = [
@@ -439,6 +450,35 @@ class Database:
                 user_columns = {row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()}
             if "must_change_password" not in user_columns:
                 conn.execute("ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0")
+            if "class_name" not in user_columns:
+                conn.execute("ALTER TABLE users ADD COLUMN class_name TEXT")
+            if is_postgres:
+                assignment_columns = {
+                    row["column_name"]
+                    for row in conn.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = ?",
+                        ["assignments"],
+                    ).fetchall()
+                }
+            else:
+                assignment_columns = {
+                    row["name"] for row in conn.execute("PRAGMA table_info(assignments)").fetchall()
+                }
+            if "audience_type" not in assignment_columns:
+                conn.execute("ALTER TABLE assignments ADD COLUMN audience_type TEXT NOT NULL DEFAULT 'all'")
+            if "class_name" not in assignment_columns:
+                conn.execute("ALTER TABLE assignments ADD COLUMN class_name TEXT")
+            # 老版本作业没有独立对象名单，升级时按当时全体在读学生补齐，保持原统计口径。
+            conn.execute(
+                "INSERT INTO assignment_targets (assignment_id, account) "
+                "SELECT a.assignment_id, u.account FROM assignments a "
+                "JOIN users u ON u.role = 'student' AND u.active = 1 "
+                "AND u.account IS NOT NULL AND u.account <> '' "
+                "WHERE NOT EXISTS ("
+                "SELECT 1 FROM assignment_targets t WHERE t.assignment_id = a.assignment_id"
+                ")"
+            )
             for stmt in COMMON_INDEXES:
                 conn.execute(stmt)
 

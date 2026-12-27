@@ -40,6 +40,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--teacher-password", default="", help="教师口令（未提供则随机生成）")
     parser.add_argument("--teacher-email", default="teacher@stu.edu.cn", help="教师邮箱")
     parser.add_argument("--student-password", default="", help="学生统一初始口令（未提供则随机生成）")
+    parser.add_argument("--student-class", default="2301班", help="同步学生账号时使用的班级名称（默认 2301班）")
     parser.add_argument("--reset", action="store_true", help="重置已存在用户的口令（会使其所有会话失效）")
     parser.add_argument("--skip-students", action="store_true", help="只建管理员与教师，不同步学生账号")
     return parser.parse_args(argv)
@@ -63,6 +64,7 @@ def _ensure_user(
     email: str | None = None,
     display_name: str | None = None,
     student_no: str | None = None,
+    class_name: str | None = None,
     account: str | None = None,
     reset: bool,
 ) -> str:
@@ -80,6 +82,7 @@ def _ensure_user(
         email=email,
         display_name=display_name,
         student_no=student_no,
+        class_name=class_name,
         account=account,
         actor="bootstrap",
         actor_role="system",
@@ -150,6 +153,7 @@ def main(argv: list[str] | None = None) -> int:
                 email=row.get("email"),
                 display_name=row.get("display_name") or account,
                 student_no=row.get("student_no"),
+                class_name=args.student_class,
                 account=account,
                 reset=args.reset,
             )

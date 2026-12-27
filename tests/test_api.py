@@ -70,6 +70,7 @@ def live(db, monkeypatch):
         email="alice@stu.edu.cn",
         display_name="爱丽丝",
         student_no="2328921001",
+        class_name="计科2301班",
         account="alice",
         actor="system",
     )
@@ -81,6 +82,7 @@ def live(db, monkeypatch):
         email="bob@stu.edu.cn",
         display_name="鲍勃",
         student_no="2328921002",
+        class_name="软件2302班",
         account="bob",
         actor="system",
     )
@@ -728,6 +730,89 @@ def test_teacher_assignment_dispatch_and_student_status_flow(live, monkeypatch):
         data={**payload, "assignment_id": assignment_id, "repo_name": "project-b"},
     )
     assert code == 400
+
+
+def test_assignment_audience_supports_class_and_multi_student_targets(live):
+    base, db = live["base"], live["db"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    alice = live["sessions"]["alice"]["headers"]
+    bob = live["sessions"]["bob"]["headers"]
+
+    code, text = _request(base + "/api/v1/assignments/audience", headers=teacher)
+    assert code == 200
+    audience = json.loads(text)
+    assert audience["classes"] == [
+        {"class_name": "计科2301班", "count": 1},
+        {"class_name": "软件2302班", "count": 1},
+    ]
+    assert {item["account"]: item["class_name"] for item in audience["students"]} == {
+        "alice": "计科2301班",
+        "bob": "软件2302班",
+    }
+    code, _ = _request(base + "/api/v1/assignments/audience", headers=alice)
+    assert code == 403
+
+    class_payload = {
+        "title": "计科班函数作业",
+        "description": "只派发给计科2301班",
+        "repo_name": "project-class",
+        "language": "python",
+        "due_at": "2099-01-01T00:00:00Z",
+        "published": True,
+        "audience_type": "class",
+        "class_name": "计科2301班",
+    }
+    code, text = _request(base + "/api/v1/assignments", method="POST", headers=teacher, data=class_payload)
+    assert code == 200
+    created = json.loads(text)
+    class_id = created["assignment_id"]
+    assert created["audience_type"] == "class" and created["audience_label"] == "计科2301班"
+    assert created["target_accounts"] == ["alice"]
+    assert created["stats"]["assigned"] == 1
+
+    code, text = _request(base + "/api/v1/assignments", headers=alice)
+    assert [item["assignment_id"] for item in json.loads(text)["items"]] == [class_id]
+    code, text = _request(base + "/api/v1/assignments", headers=bob)
+    assert json.loads(text)["items"] == []
+
+    alice_commit = commit("class-alice", "alice@stu.edu.cn")
+    alice_commit["timestamp"] = utc_now()
+    bob_commit = commit("class-bob", "bob@stu.edu.cn")
+    bob_commit["timestamp"] = utc_now()
+    assert _deliver(
+        base,
+        "push",
+        push_payload([alice_commit], repo="alice/project-class"),
+        "class-alice-push",
+    ) == 202
+    assert _deliver(
+        base,
+        "push",
+        push_payload([bob_commit], repo="bob/project-class", after="class-bob"),
+        "class-bob-push",
+    ) == 202
+    materialize(db)
+    code, text = _request(base + "/api/v1/assignments", headers=teacher)
+    class_item = next(item for item in json.loads(text)["items"] if item["assignment_id"] == class_id)
+    assert class_item["stats"] == {"assigned": 1, "submitted": 1, "graded": 0, "passed": 0}
+
+    multi_payload = {
+        **class_payload,
+        "title": "指定多人作业",
+        "repo_name": "project-multi",
+        "audience_type": "accounts",
+        "class_name": None,
+        "accounts": ["bob", "alice", "bob"],
+    }
+    code, text = _request(base + "/api/v1/assignments", method="POST", headers=teacher, data=multi_payload)
+    assert code == 200
+    multi = json.loads(text)
+    assert multi["audience_type"] == "accounts"
+    assert multi["target_accounts"] == ["alice", "bob"]
+    assert multi["audience_label"] == "指定学生（2 人）"
+    assert multi["stats"]["assigned"] == 2
+    code, text = _request(base + "/api/v1/assignments", headers=bob)
+    assert [item["assignment_id"] for item in json.loads(text)["items"]] == [multi["assignment_id"]]
 
 
 def test_repo_open_auto_prepares_assignment_repository(live, monkeypatch):

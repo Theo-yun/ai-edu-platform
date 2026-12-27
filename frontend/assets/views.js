@@ -898,7 +898,7 @@
     return `<span class="badge ${cls}">${esc(label)}</span>`;
   }
 
-  function openAssignmentModal(existing, onDone) {
+  function openAssignmentModal(existing, audience, onDone) {
     const item = existing || {
       title: '',
       description: '',
@@ -906,12 +906,30 @@
       language: 'python',
       due_at: new Date(Date.now() + 7 * 86400_000).toISOString(),
       published: true,
+      audience_type: 'all',
+      class_name: '',
+      target_accounts: [],
     };
+    const audienceData = audience || { classes: [], students: [] };
+    const classes = audienceData.classes || [];
+    const students = audienceData.students || [];
+    const initialType = item.audience_type || 'all';
+    const initialClass = item.class_name || (classes[0] ? classes[0].class_name : '');
+    const selectedAccounts = new Set(initialType === 'accounts' ? (item.target_accounts || []) : []);
+    const classOptions = classes.length
+      ? classes.map((entry) => `<option value="${esc(entry.class_name)}" ${entry.class_name === initialClass ? 'selected' : ''}>${esc(entry.class_name)}（${entry.count} 人）</option>`).join('')
+      : '<option value="">暂无可选班级</option>';
+    const studentOptions = students.length
+      ? students.map((student) => `<label class="audience-student" data-search="${esc([student.account, student.display_name, student.student_no, student.class_name].filter(Boolean).join(' ').toLowerCase())}">
+          <input type="checkbox" data-student-account value="${esc(student.account)}" ${selectedAccounts.has(student.account) ? 'checked' : ''}>
+          <span><strong>${esc(student.display_name || student.account)}</strong><small>${esc(student.account)}${student.student_no ? ` · ${esc(student.student_no)}` : ''} · ${esc(student.class_name || '未分班')}</small></span>
+        </label>`).join('')
+      : '<div class="audience-empty">暂无在读学生，请先开通学生账号并设置班级。</div>';
     A.modal.open(`
       <form id="assignment-form" class="modal-form" autocomplete="off" novalidate>
         <div class="modal-form-head">
           <span class="card-icon">${icon('repo')}</span>
-          <div><h3>${existing ? '编辑作业' : '派发新作业'}</h3><p class="muted small">学生使用“本人账号 / 仓库名”提交；系统按该仓库在发布时间后的提交和测评记录统计状态。</p></div>
+          <div><h3>${existing ? '编辑作业' : '派发新作业'}</h3><p class="muted small">先选择班级或指定多名学生；只有派发对象会收到作业，提交率也按实际派发人数计算。</p></div>
         </div>
         <div class="form-grid-2">
           <div class="form-field"><label for="as-title">作业标题 *</label><input id="as-title" type="text" value="${esc(item.title)}" placeholder="例如：Python 函数与单元测试作业"></div>
@@ -922,6 +940,32 @@
           <div class="form-field"><label for="as-due">截止时间 *</label><input id="as-due" type="datetime-local" value="${esc(assignmentLocalInput(item.due_at))}"></div>
         </div>
         <div class="form-field"><label for="as-desc">作业要求</label><textarea id="as-desc" class="answer-input" rows="4" placeholder="说明作业目标、功能和提交要求">${esc(item.description || '')}</textarea></div>
+        <div class="form-field">
+          <label for="as-audience">派发给谁 *</label>
+          <select id="as-audience">
+            <option value="all" ${initialType === 'all' ? 'selected' : ''}>全体在读学生</option>
+            <option value="class" ${initialType === 'class' ? 'selected' : ''}>按班级派发</option>
+            <option value="accounts" ${initialType === 'accounts' ? 'selected' : ''}>指定学生（可多选）</option>
+          </select>
+        </div>
+        <div class="form-field" id="as-class-wrap" ${initialType === 'class' ? '' : 'hidden'}>
+          <label for="as-class">选择班级 *</label>
+          <select id="as-class">${classOptions}</select>
+          <span class="field-hint">${icon('info')}<span>全班在读学生都会收到；之后新增学生不会自动加入这次已派发的名单。</span></span>
+        </div>
+        <div class="form-field" id="as-accounts-wrap" ${initialType === 'accounts' ? '' : 'hidden'}>
+          <label>选择学生 *</label>
+          <div class="audience-picker">
+            <div class="audience-tools">
+              <input id="as-student-search" type="search" placeholder="搜索姓名、账号、学号或班级">
+              <button class="btn btn-ghost btn-sm" id="as-select-visible" type="button">全选当前</button>
+              <button class="btn btn-ghost btn-sm" id="as-clear-visible" type="button">取消当前</button>
+              <span class="audience-count" id="as-selected-count">已选 ${selectedAccounts.size} 人</span>
+            </div>
+            <div class="audience-students" id="as-students">${studentOptions}</div>
+          </div>
+          <span class="field-hint">${icon('info')}<span>勾选多项即可一次派发给多人；名单与提交率统计保持一致。</span></span>
+        </div>
         <div class="toolbar"><label class="field-inline"><input id="as-published" type="checkbox" ${item.published ? 'checked' : ''}>立即发布给学生</label></div>
         <div id="as-error" class="auth-error" role="alert" hidden></div>
         <div class="confirm-actions"><button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" id="as-submit" type="submit">${existing ? '保存作业' : '发布作业'}</button></div>
@@ -929,6 +973,50 @@
     const form = document.getElementById('assignment-form');
     const errBox = document.getElementById('as-error');
     const submit = document.getElementById('as-submit');
+    const typeEl = document.getElementById('as-audience');
+    const classWrap = document.getElementById('as-class-wrap');
+    const accountsWrap = document.getElementById('as-accounts-wrap');
+    const classEl = document.getElementById('as-class');
+    const searchEl = document.getElementById('as-student-search');
+    const studentBox = document.getElementById('as-students');
+    const selectedCount = document.getElementById('as-selected-count');
+    const syncAudience = () => {
+      classWrap.hidden = typeEl.value !== 'class';
+      accountsWrap.hidden = typeEl.value !== 'accounts';
+      if (typeEl.value === 'class' && classEl && !classEl.value && classes[0]) classEl.value = classes[0].class_name;
+    };
+    const boxes = () => Array.from(studentBox ? studentBox.querySelectorAll('input[data-student-account]') : []);
+    const syncSelected = () => {
+      if (selectedCount) selectedCount.textContent = `已选 ${boxes().filter((box) => box.checked).length} 人`;
+    };
+    typeEl.addEventListener('change', syncAudience);
+    if (searchEl) {
+      searchEl.addEventListener('input', () => {
+        const keyword = searchEl.value.trim().toLowerCase();
+        Array.from(studentBox.querySelectorAll('.audience-student')).forEach((row) => {
+          row.hidden = !!keyword && !row.dataset.search.includes(keyword);
+        });
+      });
+    }
+    if (studentBox) studentBox.addEventListener('change', syncSelected);
+    const selectVisible = document.getElementById('as-select-visible');
+    if (selectVisible) selectVisible.addEventListener('click', () => {
+      boxes().forEach((box) => {
+        const row = box.closest('.audience-student');
+        if (row && !row.hidden) box.checked = true;
+      });
+      syncSelected();
+    });
+    const clearVisible = document.getElementById('as-clear-visible');
+    if (clearVisible) clearVisible.addEventListener('click', () => {
+      boxes().forEach((box) => {
+        const row = box.closest('.audience-student');
+        if (row && !row.hidden) box.checked = false;
+      });
+      syncSelected();
+    });
+    syncAudience();
+    syncSelected();
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const value = (id) => (document.getElementById(id).value || '').trim();
@@ -941,6 +1029,19 @@
       let dueAt;
       try { dueAt = new Date(dueLocal).toISOString(); }
       catch (err) { errBox.hidden = false; errBox.textContent = '截止时间无效'; return; }
+      const audienceType = typeEl.value;
+      const className = classEl ? classEl.value.trim() : '';
+      const accounts = boxes().filter((box) => box.checked).map((box) => box.value);
+      if (audienceType === 'class' && !className) {
+        errBox.hidden = false;
+        errBox.textContent = '请选择要派发的班级';
+        return;
+      }
+      if (audienceType === 'accounts' && !accounts.length) {
+        errBox.hidden = false;
+        errBox.textContent = '请至少勾选一名学生';
+        return;
+      }
       const payload = {
         assignment_id: existing ? existing.assignment_id : undefined,
         title: value('as-title'),
@@ -949,6 +1050,9 @@
         due_at: dueAt,
         description: value('as-desc'),
         published: document.getElementById('as-published').checked,
+        audience_type: audienceType,
+        class_name: audienceType === 'class' ? className : null,
+        accounts: audienceType === 'accounts' ? accounts : [],
       };
       errBox.hidden = true;
       submit.disabled = true;
@@ -977,8 +1081,8 @@
         </div>
         <div class="form-field">
           <label for="pr-accounts">指定学生账号（可选）</label>
-          <input id="pr-accounts" type="text" placeholder="例如 theo；多个账号用逗号分隔；留空则为全部在读学生">
-          <span class="field-hint">${icon('info')}<span>只会创建 / 检查“学生账号 / ${esc(assignment.repo_name)}”，已有仓库保持不变。首次建议先填写一个账号验证。</span></span>
+          <input id="pr-accounts" type="text" placeholder="例如 theo；多个账号用逗号分隔；留空则为该作业全部派发对象">
+          <span class="field-hint">${icon('info')}<span>只会创建 / 检查作业派发范围内“学生账号 / ${esc(assignment.repo_name)}”，已有仓库保持不变。</span></span>
         </div>
         <div id="pr-error" class="auth-error" role="alert" hidden></div>
         <div class="confirm-actions"><button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" id="pr-submit" type="submit">准备仓库</button></div>
@@ -1015,16 +1119,18 @@
 
   views.repos = {
     async render(root, ctx) {
-      const [repoData, signalData, assignmentData] = await Promise.all([
+      const canManageAssignments = A.can('assignments.manage');
+      const [repoData, signalData, assignmentData, audienceData] = await Promise.all([
         A.api('/api/v1/repos'),
         A.api('/api/v1/signals?limit=200'),
         A.api('/api/v1/assignments'),
+        canManageAssignments ? A.api('/api/v1/assignments/audience') : Promise.resolve({ classes: [], students: [] }),
       ]);
       if (ctx.stale()) return;
       const repos = repoData.items || [];
       const signals = signalData.items || [];
       const assignments = assignmentData.items || [];
-      const canManageAssignments = A.can('assignments.manage');
+      const audience = audienceData || { classes: [], students: [] };
       const assignmentRows = assignments.map((a) => `<tr>
         <td><strong>${esc(a.title)}</strong><div class="cell-sub">${esc(a.assignment_id)}</div></td>
         <td class="mono">${esc(a.target_repo || '—')}<div class="cell-sub">${a.language === 'cpp' ? 'C++' : 'Python'}</div></td>
@@ -1041,6 +1147,7 @@
             <span class="badge ${a.published ? 'badge-pass' : 'badge-muted'}">${a.published ? '已发布' : '草稿'}</span>
           </div>
           <p class="muted small">${esc(a.description || '暂无作业说明')}</p>
+          <div class="cell-sub">派发对象：<strong>${esc(a.audience_label || '全体在读学生')}</strong></div>
           <div class="repo-stats"><div><strong>${stats.submitted || 0}/${stats.assigned || 0}</strong><span>已提交</span></div><div><strong>${stats.graded || 0}</strong><span>已测评</span></div><div><strong>${stats.passed || 0}</strong><span>通过</span></div></div>
           <div class="cell-sub">学生仓库：本人账号 / ${esc(a.repo_name)} · 截止 ${esc(A.fmtFull(a.due_at))}</div>
           <div class="repo-links"><button class="btn btn-ghost btn-sm" type="button" data-assignment-repos="${esc(a.assignment_id)}">${icon('repo')}准备学生仓库</button><button class="btn btn-soft btn-sm" type="button" data-assignment-edit="${esc(a.assignment_id)}">${icon('edit')}编辑作业</button></div>
@@ -1162,11 +1269,11 @@
           </div>
         </section>`;
       const newBtn = root.querySelector('#assignment-new');
-      if (newBtn) newBtn.addEventListener('click', () => openAssignmentModal(null, () => A.reload({ preserveScroll: true })));
+      if (newBtn) newBtn.addEventListener('click', () => openAssignmentModal(null, audience, () => A.reload({ preserveScroll: true })));
       root.querySelectorAll('[data-assignment-edit]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const item = assignments.find((a) => a.assignment_id === btn.dataset.assignmentEdit);
-          if (item) openAssignmentModal(item, () => A.reload({ preserveScroll: true }));
+          if (item) openAssignmentModal(item, audience, () => A.reload({ preserveScroll: true }));
         });
       });
       root.querySelectorAll('[data-assignment-repos]').forEach((btn) => {
@@ -1899,7 +2006,7 @@
           <div><span class="meta-label">实名映射</span><strong>${esc(labels[result.identity_status] || result.identity_status || '—')}</strong></div>
           <div><span class="meta-label">门户账号</span><strong>${esc(labels[result.portal_status] || result.portal_status || '—')}</strong></div>
           <div><span class="meta-label">角色</span><strong>${esc(A.roleLabel(result.role))}</strong></div>
-          <div><span class="meta-label">学号 / 邮箱</span><strong class="small">${esc(result.student_no || '—')} · ${esc(result.email || '—')}</strong></div>
+          <div><span class="meta-label">学号 / 班级 / 邮箱</span><strong class="small">${esc(result.student_no || '—')} · ${esc(result.class_name || '未分班')} · ${esc(result.email || '—')}</strong></div>
           <div class="span-2"><span class="meta-label">Gitea 账号</span><span class="tag ${giteaTone}">${esc(labels[gitea.status] || gitea.status || '—')}</span><div class="cell-sub">${esc(gitea.message || '')}</div></div>
         </div>
         ${result.initial_password ? `<div class="readonly-note" style="margin-top:14px">${icon('key')}<span><strong>门户初始密码：</strong><code id="onboard-password">${esc(result.initial_password)}</code><br>首次登录必须修改密码；请通过安全渠道交给本人，不要投屏或写入代码仓库。</span></div>` : `<div class="readonly-note" style="margin-top:14px">${icon('info')}<span>门户账号已存在，本次未重置密码。如需补建 Gitea 账号，请先重置门户密码并提供新的初始密码。</span></div>`}
@@ -1936,8 +2043,9 @@
         </div>
         <div class="form-grid-2">
           <div class="form-field"><label for="ra-student-no">学号 <span id="ra-student-required">*</span></label><input id="ra-student-no" type="text" placeholder="学生账号必填，例如 2328921001"></div>
-          <div class="form-field"><label for="ra-password">指定初始密码（可选）</label><input id="ra-password" type="password" autocomplete="new-password" placeholder="新账号留空自动生成；已有账号补建 Gitea 时请填写"></div>
+          <div class="form-field"><label for="ra-class">班级（用于作业派发）</label><input id="ra-class" type="text" placeholder="例如 计科2301班；留空归入未分班"></div>
         </div>
+        <div class="form-field"><label for="ra-password">指定初始密码（可选）</label><input id="ra-password" type="password" autocomplete="new-password" placeholder="新账号留空自动生成；已有账号补建 Gitea 时请填写"></div>
         <div class="toolbar"><label class="field-inline"><input id="ra-gitea" type="checkbox" ${giteaReady ? 'checked' : 'disabled'}>同时创建 Gitea 同名账号</label><span class="muted small">${giteaReady ? '管理员令牌已配置，将尝试同步创建' : '当前未配置 GITEA_ADMIN_TOKEN，先创建实名映射与门户账号'}</span></div>
         <p class="form-hint">${icon('info')}<span>${esc(PASSWORD_RULE)}。新账号留空会自动生成；已有门户账号若需补建 Gitea，请在这里填写一个新的初始密码。密码仅显示一次，首次登录强制修改。</span></p>
         <div id="ra-error" class="auth-error" role="alert" hidden></div>
@@ -1964,6 +2072,7 @@
         display_name: value('ra-display'),
         email: value('ra-email').toLowerCase(),
         student_no: value('ra-student-no'),
+        class_name: roleEl.value === 'student' ? value('ra-class') || undefined : undefined,
         initial_password: document.getElementById('ra-password').value || undefined,
         provision_gitea: giteaReady && document.getElementById('ra-gitea').checked,
       };
@@ -2010,6 +2119,7 @@
           <div class="form-field"><label for="nu-account">关联学生账号</label><input id="nu-account" type="text" placeholder="学生默认与用户名一致"></div>
           <div class="form-field"><label for="nu-student-no">学号</label><input id="nu-student-no" type="text" placeholder="例如 2328921001"></div>
         </div>
+        <div class="form-field"><label for="nu-class">班级（用于作业派发）</label><input id="nu-class" type="text" placeholder="例如 计科2301班；学生留空归入未分班"></div>
         <div class="form-grid-2">
           <div class="form-field"><label for="nu-password">初始密码 *</label><input id="nu-password" type="password" autocomplete="new-password" placeholder="输入初始密码"></div>
           <div class="form-field"><label for="nu-password2">确认密码 *</label><input id="nu-password2" type="password" autocomplete="new-password" placeholder="再次输入"></div>
@@ -2048,6 +2158,7 @@
             email: value('nu-email') || undefined,
             account: value('nu-account') || undefined,
             student_no: value('nu-student-no') || undefined,
+            class_name: value('nu-class') || undefined,
           },
         });
         A.modal.close();
@@ -2083,11 +2194,17 @@
           <div class="form-field"><label for="eu-email">邮箱</label><input id="eu-email" type="email" value="${esc(user.email || '')}" placeholder="name@example.edu.cn"></div>
           <div class="form-field"><label for="eu-student-no">学号</label><input id="eu-student-no" type="text" value="${esc(user.student_no || '')}" placeholder="例如 2328921001"></div>
         </div>
-        <div class="form-field">
-          <label for="eu-account">关联学生账号</label>
-          <input id="eu-account" type="text" value="${esc(user.account || '')}" placeholder="学生登录后看到的账号名">
-          <span class="field-hint">${icon('info')}<span>学生只能查看该账号名下的学习记录、仓库与测评；留空时默认与用户名一致。</span></span>
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label for="eu-account">关联学生账号</label>
+            <input id="eu-account" type="text" value="${esc(user.account || '')}" placeholder="学生登录后看到的账号名">
+          </div>
+          <div class="form-field">
+            <label for="eu-class">班级（用于作业派发）</label>
+            <input id="eu-class" type="text" value="${esc(user.class_name || '')}" placeholder="例如 计科2301班">
+          </div>
         </div>
+        <span class="field-hint">${icon('info')}<span>学生只能查看该账号名下的学习记录、仓库与测评；班级留空时归入“未分班”。</span></span>
         <div id="eu-error" class="auth-error" role="alert" hidden></div>
         <div class="confirm-actions">
           <button class="btn btn-ghost" type="button" data-modal-close>取消</button>
@@ -2106,6 +2223,7 @@
         email: value('eu-email') || null,
         student_no: value('eu-student-no') || null,
         account: value('eu-account') || null,
+        class_name: value('eu-class') || null,
       };
       if (!isSelf) {
         const nextRole = document.getElementById('eu-role').value;
@@ -2274,7 +2392,7 @@
           if (f.status === 'active' && !u.active) return false;
           if (f.status === 'disabled' && u.active) return false;
           if (!q) return true;
-          return [u.username, u.display_name, u.student_no, u.account, u.email, u.role_label].join(' ').toLowerCase().includes(q);
+          return [u.username, u.display_name, u.student_no, u.class_name, u.account, u.email, u.role_label].join(' ').toLowerCase().includes(q);
         });
       };
 
@@ -2303,7 +2421,7 @@
               </div>
             </td>
             <td>${roleBadge(u.role)}</td>
-            <td>${u.account ? `<span class="mono">${esc(u.account)}</span>` : '<span class="muted">—</span>'}${u.student_no ? `<div class="cell-sub">学号 ${esc(u.student_no)}</div>` : ''}</td>
+            <td>${u.account ? `<span class="mono">${esc(u.account)}</span>` : '<span class="muted">—</span>'}${u.student_no ? `<div class="cell-sub">学号 ${esc(u.student_no)}</div>` : ''}${u.role === 'student' ? `<div class="cell-sub">${esc(u.class_name || '未分班')}</div>` : ''}</td>
             <td class="small">${u.email ? esc(u.email) : '<span class="muted">未填写</span>'}<div class="cell-sub">记录 ${A.fmtNum(u.signals)} · 测评 ${A.fmtNum(u.assessments)}</div></td>
             <td>${u.active ? '<span class="status-dot is-on"><i></i>已启用</span>' : '<span class="status-dot is-off"><i></i>已停用</span>'}${u.must_change_password ? ' <span class="tag tag-blue">待首次改密</span>' : ''}</td>
             <td class="small muted">${u.last_login_at ? esc(A.fmtFull(u.last_login_at)) : '从未登录'}</td>
