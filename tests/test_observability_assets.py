@@ -83,6 +83,7 @@ def test_probe_and_alert_rules_do_not_have_silent_or_duplicate_failure_modes() -
     assert rules["BackupMetricMissing"]["labels"]["severity"] == "critical"
     assert "blackbox-http" in rules["MonitoringTargetDown"]["expr"]
     assert "HostMemoryPressure" in rules and "HostCPUSaturation" in rules
+    assert "ai_edu_exam_overdue_attempts" in rules["ExamOverdueBacklog"]["expr"]
 
 
 def test_overview_availability_uses_metrics_and_probe_targets_and_labels_event_counter_honestly() -> None:

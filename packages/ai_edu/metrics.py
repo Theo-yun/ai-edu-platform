@@ -176,3 +176,15 @@ EXAM_SUBMISSIONS = REGISTRY.counter(
 LAST_INGEST = REGISTRY.gauge(
     "ai_edu_last_ingest_timestamp_seconds", "最近一次事件入库的 Unix 时间戳"
 )
+EXAM_ACTIVE_ATTEMPTS = REGISTRY.gauge(
+    "ai_edu_exam_active_attempts", "当前进行中的正式考试答卷数"
+)
+EXAM_OVERDUE_ATTEMPTS = REGISTRY.gauge(
+    "ai_edu_exam_overdue_attempts", "已过截止时间但尚未结算的正式答卷数"
+)
+EXAM_AUTO_SUBMIT_TOTAL = REGISTRY.counter(
+    "ai_edu_exam_auto_submit_total", "后台自动交卷成功次数"
+)
+EXAM_DRAFT_CONFLICTS = REGISTRY.counter(
+    "ai_edu_exam_draft_conflicts_total", "考试草稿版本冲突次数"
+)

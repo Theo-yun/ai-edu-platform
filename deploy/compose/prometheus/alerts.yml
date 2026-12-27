@@ -199,6 +199,17 @@ groups:
           summary: "HTTPS 证书将在 14 天内过期"
           runbook: "docs/runbook.md#4-证书过期"
 
+  - name: exams
+    rules:
+      - alert: ExamOverdueBacklog
+        expr: max(ai_edu_exam_overdue_attempts) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "存在超过截止时间 1 分钟仍未自动结算的正式答卷，后台自动交卷可能异常"
+          runbook: "docs/runbook.md#1-服务宕机"
+
   - name: monitoring
     rules:
       - alert: MonitoringTargetDown

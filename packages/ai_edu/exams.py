@@ -14,11 +14,18 @@ from typing import Any
 from .assignments import assignment_audience
 from .authz import Forbidden
 from .db import Database
-from .metrics import EXAM_SUBMISSIONS
+from .metrics import (
+    EXAM_ACTIVE_ATTEMPTS,
+    EXAM_AUTO_SUBMIT_TOTAL,
+    EXAM_DRAFT_CONFLICTS,
+    EXAM_OVERDUE_ATTEMPTS,
+    EXAM_SUBMISSIONS,
+)
 from .service import BadRequest, NotFound
 
 SUBMIT_GRACE_SECONDS = 15
 RESULT_POLICIES = {"immediate", "after_deadline", "never"}
+SCORE_POLICIES = {"latest", "first", "highest"}
 QUESTION_TYPES = {"text", "single_choice", "multiple_choice", "code"}
 ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 MAX_ANSWER_CHARS = 5000
@@ -156,6 +163,10 @@ def _exam_dict(row: dict[str, Any], now: datetime, attempts_used: int = 0) -> di
         "attempts_used": attempts_used,
         "attempts_remaining": remaining,
         "result_policy": row["result_policy"],
+        "results_released_at": row.get("results_released_at"),
+        "results_released": bool(row.get("results_released_at")),
+        "pass_percent": int(row.get("pass_percent") or 60),
+        "score_policy": row.get("score_policy") or "latest",
         "shuffle_questions": bool(row.get("shuffle_questions")),
         "published": bool(row.get("published", 1)),
         "audience_type": audience_type,
@@ -296,7 +307,7 @@ def _reveal_results(exam: dict[str, Any], submitted_at: str | None, now: datetim
     if policy == "after_deadline":
         end_at = _parse_time(exam.get("end_at"))
         return bool(end_at and now >= end_at)
-    return False
+    return bool(exam.get("results_released_at"))
 
 
 def _attempt_bundle(
@@ -439,7 +450,26 @@ def finalize_expired_attempts(
                 finalized += 1
         except Exception as exc:  # noqa: BLE001 单条异常不得阻塞其他考生自动交卷
             print(f"[ai-edu] exam auto-submit failed for {attempt.get('attempt_id')}: {exc!r}", file=sys.stderr)
+    update_exam_attempt_metrics(db, now=current)
+    if finalized:
+        EXAM_AUTO_SUBMIT_TOTAL.inc(finalized)
     return finalized
+
+
+def update_exam_attempt_metrics(db: Database, *, now: datetime | None = None) -> None:
+    current = now or datetime.now(timezone.utc)
+    now_text = _format_time(current)
+    active = db.query_one(
+        "SELECT COUNT(*) AS count FROM exam_attempts "
+        "WHERE status = 'in_progress' AND COALESCE(is_practice, 0) = 0"
+    )
+    overdue = db.query_one(
+        "SELECT COUNT(*) AS count FROM exam_attempts "
+        "WHERE status = 'in_progress' AND COALESCE(is_practice, 0) = 0 AND deadline_at <= ?",
+        [now_text],
+    )
+    EXAM_ACTIVE_ATTEMPTS.set(int(active["count"]) if active else 0)
+    EXAM_OVERDUE_ATTEMPTS.set(int(overdue["count"]) if overdue else 0)
 
 
 class ExamAutoSubmitWorker:
@@ -466,6 +496,7 @@ class ExamAutoSubmitWorker:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
+                update_exam_attempt_metrics(self.db)
                 finalized = finalize_expired_attempts(self.db)
                 if finalized:
                     print(f"[ai-edu] exam auto-submit finalized {finalized} attempt(s)", flush=True)
@@ -585,13 +616,16 @@ def get_attempt(db: Database, attempt_id: str, actor: dict[str, Any]) -> dict[st
 
 def _require_revision(payload: dict[str, Any], attempt: dict[str, Any]) -> int:
     if "revision" not in payload:
+        EXAM_DRAFT_CONFLICTS.inc()
         raise DraftConflict("草稿缺少版本号，请刷新页面后继续作答")
     try:
         expected = int(payload["revision"])
     except (TypeError, ValueError) as exc:
+        EXAM_DRAFT_CONFLICTS.inc()
         raise DraftConflict("草稿版本号无效，请刷新页面") from exc
     current = int(attempt.get("revision") or 0)
     if expected != current:
+        EXAM_DRAFT_CONFLICTS.inc()
         raise DraftConflict("草稿已被其他窗口更新，请刷新页面后继续作答")
     return current
 
@@ -620,6 +654,7 @@ def save_draft(db: Database, attempt_id: str, actor: dict[str, Any], payload: di
         latest = _get_attempt_row(db, attempt_id)
         if latest.get("status") == "submitted":
             return _attempt_bundle(db, latest, exam, now=now)
+        EXAM_DRAFT_CONFLICTS.inc()
         raise DraftConflict("草稿已被其他窗口更新，请刷新页面后继续作答")
     return _attempt_bundle(db, _get_attempt_row(db, attempt_id), exam, now=now)
 
@@ -729,6 +764,15 @@ def _validate_management_payload(db: Database, payload: dict[str, Any]) -> tuple
     policy = str(raw_exam.get("result_policy") or "immediate")
     if policy not in RESULT_POLICIES:
         raise BadRequest("result_policy 仅支持 immediate / after_deadline / never")
+    try:
+        pass_percent = int(raw_exam.get("pass_percent") or 60)
+    except (TypeError, ValueError) as exc:
+        raise BadRequest("及格线必须为整数百分比") from exc
+    if not 1 <= pass_percent <= 100:
+        raise BadRequest("及格线需在 1-100 之间")
+    score_policy = str(raw_exam.get("score_policy") or "latest")
+    if score_policy not in SCORE_POLICIES:
+        raise BadRequest("score_policy 仅支持 latest / first / highest")
     existing = db.query_one("SELECT * FROM exams WHERE exam_id = ?", [exam_id])
     if existing and db.query_one("SELECT COUNT(*) AS count FROM exam_attempts WHERE exam_id = ?", [exam_id])["count"]:
         raise BadRequest("该考试已有作答记录，不能再修改考试或题目；请复制为新考试")
@@ -742,6 +786,8 @@ def _validate_management_payload(db: Database, payload: dict[str, Any]) -> tuple
         "duration_minutes": duration,
         "attempts_allowed": attempts,
         "result_policy": policy,
+        "pass_percent": pass_percent,
+        "score_policy": score_policy,
         "shuffle_questions": 1 if raw_exam.get("shuffle_questions") else 0,
         "published": 1 if raw_exam.get("published", True) else 0,
         "audience_type": audience_type,
@@ -813,7 +859,7 @@ def save_exam_management(db: Database, payload: dict[str, Any]) -> dict[str, Any
             conn.execute(
                 "UPDATE exams SET title = ?, description = ?, start_at = ?, end_at = ?, duration_minutes = ?, "
                 "attempts_allowed = ?, result_policy = ?, shuffle_questions = ?, published = ?, "
-                "audience_type = ?, class_name = ?, updated_at = ? "
+                "audience_type = ?, class_name = ?, pass_percent = ?, score_policy = ?, updated_at = ? "
                 "WHERE exam_id = ?",
                 [
                     exam["title"],
@@ -827,6 +873,8 @@ def save_exam_management(db: Database, payload: dict[str, Any]) -> dict[str, Any
                     exam["published"],
                     exam["audience_type"],
                     exam["class_name"],
+                    exam["pass_percent"],
+                    exam["score_policy"],
                     now_text,
                     exam["exam_id"],
                 ],
@@ -835,8 +883,9 @@ def save_exam_management(db: Database, payload: dict[str, Any]) -> dict[str, Any
             conn.execute(
                 "INSERT INTO exams "
                 "(exam_id, title, description, start_at, end_at, duration_minutes, attempts_allowed, "
-                "result_policy, shuffle_questions, published, audience_type, class_name, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "result_policy, shuffle_questions, published, audience_type, class_name, pass_percent, score_policy, "
+                "created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     exam["exam_id"],
                     exam["title"],
@@ -850,6 +899,8 @@ def save_exam_management(db: Database, payload: dict[str, Any]) -> dict[str, Any
                     exam["published"],
                     exam["audience_type"],
                     exam["class_name"],
+                    exam["pass_percent"],
+                    exam["score_policy"],
                     now_text,
                     now_text,
                 ],
@@ -869,6 +920,53 @@ def save_exam_management(db: Database, payload: dict[str, Any]) -> dict[str, Any
                 [q["question_id"], q["exam_id"], q["prompt"], q["answer_key"], q["points"], q["question_type"], q["options"]],
             )
     return next(item for item in management_exams(db) if item["exam_id"] == exam["exam_id"])
+
+
+def release_exam_results(db: Database, exam_id: str) -> dict[str, Any]:
+    exam = _get_exam_row(db, exam_id)
+    if not exam.get("results_released_at"):
+        db.execute(
+            "UPDATE exams SET results_released_at = ?, updated_at = ? WHERE exam_id = ?",
+            [_format_time(datetime.now(timezone.utc)), _format_time(datetime.now(timezone.utc)), exam_id],
+        )
+    return next(item for item in management_exams(db) if item["exam_id"] == exam["exam_id"])
+
+
+def copy_exam(db: Database, source_exam_id: str, *, title: str | None = None) -> dict[str, Any]:
+    source = _get_exam_row(db, source_exam_id)
+    source_questions = _question_rows(db, source_exam_id)
+    new_id = "exam-" + uuid.uuid4().hex[:10]
+    new_title = (str(title or "").strip() or f"{source['title']}（副本）")[:200]
+    raw_exam = {
+        "exam_id": new_id,
+        "title": new_title,
+        "description": source.get("description") or "",
+        "start_at": source["start_at"],
+        "end_at": source["end_at"],
+        "duration_minutes": source["duration_minutes"],
+        "attempts_allowed": source["attempts_allowed"],
+        "result_policy": source["result_policy"],
+        "shuffle_questions": bool(source.get("shuffle_questions")),
+        "published": False,
+        "audience_type": source.get("audience_type") or "all",
+        "class_name": source.get("class_name"),
+        "accounts": _exam_target_accounts(db, source_exam_id, str(source.get("audience_type") or "all")),
+        "pass_percent": source.get("pass_percent") or 60,
+        "score_policy": source.get("score_policy") or "latest",
+    }
+    questions = []
+    for index, row in enumerate(source_questions, start=1):
+        questions.append(
+            {
+                "question_id": f"{new_id}-q{index}",
+                "prompt": row["prompt"],
+                "answer_key": row["answer_key"],
+                "points": int(row["points"]),
+                "question_type": row.get("question_type") or "text",
+                "options": json.loads(row.get("options") or "[]"),
+            }
+        )
+    return save_exam_management(db, {"exam": raw_exam, "questions": questions})
 
 
 def exam_results(db: Database, exam_id: str) -> dict[str, Any]:
@@ -896,7 +994,7 @@ def exam_results(db: Database, exam_id: str) -> dict[str, Any]:
         }
         for q in question_rows
     }
-    latest_score_by_student: dict[str, int] = {}
+    score_attempts_by_student: dict[str, list[tuple[int, int]]] = {}
     submitted_attempts = 0
     participant_usernames: set[str] = set()
     in_progress_usernames: set[str] = set()
@@ -907,7 +1005,9 @@ def exam_results(db: Database, exam_id: str) -> dict[str, Any]:
         results = json.loads(row.get("results") or "[]") if row.get("status") == "submitted" else []
         if row.get("status") == "submitted" and row.get("score") is not None:
             submitted_attempts += 1
-            latest_score_by_student.setdefault(username, int(row["score"]))
+            score_attempts_by_student.setdefault(username, []).append(
+                (int(row["score"]), int(row["attempt_no"]))
+            )
             answers = json.loads(row.get("answers") or "{}")
             for item in results:
                 stat = per_question.get(str(item.get("question_id")))
@@ -940,8 +1040,17 @@ def exam_results(db: Database, exam_id: str) -> dict[str, Any]:
     for stat in per_question.values():
         stat["correct_rate"] = round(stat["correct"] / stat["answered"] * 100, 1) if stat["answered"] else 0.0
     max_score = int(exam["max_score"] or 0)
-    effective_scores = list(latest_score_by_student.values())
-    passed = [score for score in effective_scores if max_score and score / max_score >= 0.6]
+    score_policy = str(exam.get("score_policy") or "latest")
+    effective_scores: list[int] = []
+    for attempts in score_attempts_by_student.values():
+        if score_policy == "first":
+            effective_scores.append(min(attempts, key=lambda item: item[1])[0])
+        elif score_policy == "highest":
+            effective_scores.append(max(item[0] for item in attempts))
+        else:
+            effective_scores.append(max(attempts, key=lambda item: item[1])[0])
+    pass_percent = int(exam.get("pass_percent") or 60)
+    passed = [score for score in effective_scores if max_score and score / max_score * 100 >= pass_percent]
     distribution = {"0-59%": 0, "60-69%": 0, "70-79%": 0, "80-89%": 0, "90-100%": 0}
     for score in effective_scores:
         pct = score / max_score * 100 if max_score else 0
@@ -963,7 +1072,7 @@ def exam_results(db: Database, exam_id: str) -> dict[str, Any]:
             "participants": len(participant_usernames),
             "not_started": max(0, len(assigned_accounts) - len(participant_usernames)),
             "attempts_total": len(rows),
-            "submitted": len(latest_score_by_student),
+            "submitted": len(score_attempts_by_student),
             "submitted_attempts": submitted_attempts,
             "in_progress": len(in_progress_usernames),
             "in_progress_attempts": sum(1 for row in rows if row["status"] == "in_progress"),
@@ -971,7 +1080,8 @@ def exam_results(db: Database, exam_id: str) -> dict[str, Any]:
             "highest_score": max(effective_scores) if effective_scores else None,
             "lowest_score": min(effective_scores) if effective_scores else None,
             "pass_rate": round(len(passed) / len(effective_scores) * 100, 1) if effective_scores else None,
-            "score_basis": "latest_submitted_attempt_per_student",
+            "score_basis": f"{score_policy}_submitted_attempt_per_student",
+            "pass_percent": pass_percent,
             "distribution": distribution,
         },
         "per_question": list(per_question.values()),

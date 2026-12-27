@@ -140,6 +140,9 @@ SQLITE_DDL = [
         published INTEGER NOT NULL DEFAULT 1,
         audience_type TEXT NOT NULL DEFAULT 'all',
         class_name TEXT,
+        results_released_at TEXT,
+        pass_percent INTEGER NOT NULL DEFAULT 60,
+        score_policy TEXT NOT NULL DEFAULT 'latest',
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     )
@@ -507,6 +510,12 @@ class Database:
                 conn.execute("ALTER TABLE exams ADD COLUMN audience_type TEXT NOT NULL DEFAULT 'all'")
             if "class_name" not in exam_columns:
                 conn.execute("ALTER TABLE exams ADD COLUMN class_name TEXT")
+            if "results_released_at" not in exam_columns:
+                conn.execute("ALTER TABLE exams ADD COLUMN results_released_at TEXT")
+            if "pass_percent" not in exam_columns:
+                conn.execute("ALTER TABLE exams ADD COLUMN pass_percent INTEGER NOT NULL DEFAULT 60")
+            if "score_policy" not in exam_columns:
+                conn.execute("ALTER TABLE exams ADD COLUMN score_policy TEXT NOT NULL DEFAULT 'latest'")
             if "revision" not in attempt_columns:
                 conn.execute("ALTER TABLE exam_attempts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
             if "is_practice" not in attempt_columns:

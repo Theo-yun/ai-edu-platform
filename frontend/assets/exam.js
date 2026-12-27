@@ -140,19 +140,26 @@
 
       let timer = null;
       let saveTimer = null;
+      let saveRetryTimer = null;
       let retryTimer = null;
+      let clockSyncTimer = null;
       let revision = 0;
       let savedRevision = 0;
+      let requestSave = null;
       let state = null;
       let disposed = false;
 
       const clearTimers = () => {
         clearInterval(timer);
         clearTimeout(saveTimer);
+        clearTimeout(saveRetryTimer);
         clearTimeout(retryTimer);
+        clearInterval(clockSyncTimer);
         timer = null;
         saveTimer = null;
+        saveRetryTimer = null;
         retryTimer = null;
+        clockSyncTimer = null;
       };
 
       const formatClock = (seconds) => {
@@ -176,12 +183,25 @@
           body: JSON.stringify({ answers: state.answers, revision: state.revision }),
         }).catch(() => {});
       };
+      const warnUnsaved = (event) => {
+        if (!state || state.status !== 'in_progress' || revision === savedRevision) return;
+        event.preventDefault();
+        event.returnValue = '';
+      };
+      const onOnline = () => {
+        if (requestSave) requestSave();
+      };
       window.addEventListener('pagehide', flushDraft);
+      window.addEventListener('beforeunload', warnUnsaved);
+      window.addEventListener('online', onOnline);
 
       const cleanup = () => {
         disposed = true;
         clearTimers();
+        requestSave = null;
         window.removeEventListener('pagehide', flushDraft);
+        window.removeEventListener('beforeunload', warnUnsaved);
+        window.removeEventListener('online', onOnline);
         if (state && state.status === 'in_progress' && revision !== savedRevision) flushDraft();
       };
 
@@ -289,13 +309,16 @@
         clearTimers();
         const questions = attempt.questions || [];
         const maxScore = questions.reduce((sum, q) => sum + Number(q.points || 0), 0);
-        let deadlineTs = Date.now() + Math.max(0, Number(attempt.remaining_seconds || 0)) * 1000;
+        let clockBaseRemaining = Math.max(0, Number(attempt.remaining_seconds || 0));
+        let clockBaseMono = performance.now();
         let submitting = false;
         let retryCount = 0;
+        let saveFailures = 0;
         state = {
           attempt_id: attempt.attempt_id,
           exam: attempt.exam,
           status: 'in_progress',
+          revision: Number(attempt.revision || 0),
           student_no: attempt.student_no,
           answers: { ...(attempt.answers || {}) },
           questions,
@@ -396,12 +419,19 @@
               return true;
             }
             state.revision = result.revision;
+            saveFailures = 0;
+            clearTimeout(saveRetryTimer);
+            saveRetryTimer = null;
             savedRevision = Math.max(savedRevision, savingRev);
             if (revision === savingRev) setSaveState(`已保存 ${A.fmtTime(result.last_saved_at, false)}`);
             else scheduleSave();
             return true;
           } catch (err) {
-            if (!silent) setSaveState(`保存失败：${err.message || '请检查网络'}`, true);
+            saveFailures += 1;
+            const delay = Math.min(10000, 1000 * 2 ** Math.min(4, saveFailures - 1));
+            if (!silent) setSaveState(`保存失败：${err.message || '请检查网络'}，${Math.round(delay / 1000)} 秒后重试`, true);
+            clearTimeout(saveRetryTimer);
+            saveRetryTimer = setTimeout(() => saveNow(), delay);
             return false;
           }
         };
@@ -410,11 +440,13 @@
           clearTimeout(saveTimer);
           saveTimer = setTimeout(() => saveNow(), 800);
         };
+        requestSave = () => saveNow();
 
         const submit = async (automatic = false) => {
           if (!state || state.status !== 'in_progress' || submitting) return;
           submitting = true;
           clearTimeout(saveTimer);
+          clearTimeout(saveRetryTimer);
           clearTimeout(retryTimer);
           submitBtn.disabled = true;
           submitBtn.innerHTML = `<span class="spinner"></span>${automatic ? '正在自动交卷…' : '正在评分…'}`;
@@ -443,7 +475,8 @@
 
         const tick = () => {
           if (!state || state.status !== 'in_progress') return;
-          const remaining = Math.max(0, Math.ceil((deadlineTs - Date.now()) / 1000));
+          const elapsed = (performance.now() - clockBaseMono) / 1000;
+          const remaining = Math.max(0, Math.ceil(clockBaseRemaining - elapsed));
           timerEl.textContent = formatClock(remaining);
           timerEl.classList.toggle('is-urgent', remaining <= 60);
           if (remaining <= 0) {
@@ -452,6 +485,20 @@
           }
         };
         timer = setInterval(tick, 1000);
+        clockSyncTimer = setInterval(async () => {
+          if (!state || state.status !== 'in_progress' || disposed) return;
+          try {
+            const latest = await A.api(`/api/v1/exam-attempts/${encodeURIComponent(state.attempt_id)}`);
+            if (latest.status === 'submitted') {
+              paintSubmitted(latest);
+              return;
+            }
+            clockBaseRemaining = Math.max(0, Number(latest.remaining_seconds || 0));
+            clockBaseMono = performance.now();
+          } catch (err) {
+            // 网络抖动时继续使用单调时钟倒计时，下一次周期会自动重试校时。
+          }
+        }, 30000);
         tick();
 
         inputs.forEach((input) => {
@@ -614,13 +661,15 @@
               <table class="data-table">
                 <thead><tr><th>考试</th><th>状态</th><th>考试窗口</th><th>题目 / 满分</th><th>作答</th><th class="col-actions">操作</th></tr></thead>
                 <tbody>${items.length ? items.map((exam) => `<tr>
-                  <td><strong>${esc(exam.title)}</strong><div class="cell-sub mono">${esc(exam.exam_id)} · ${exam.published ? '已发布' : '草稿'} · ${esc(exam.audience_label || '全体在读学生')}</div></td>
+                  <td><strong>${esc(exam.title)}</strong><div class="cell-sub mono">${esc(exam.exam_id)} · ${exam.published ? '已发布' : '草稿'} · ${esc(exam.audience_label || '全体在读学生')}${exam.results_released ? ' · 成绩已发布' : ''}</div></td>
                   <td><span class="badge ${exam.availability === 'active' ? 'badge-pass' : exam.availability === 'upcoming' ? 'badge-undetermined' : 'badge-muted'}">${esc(statusText(exam))}</span></td>
                   <td class="small">${esc(A.fmtFull(exam.start_at))}<div class="cell-sub">至 ${esc(A.fmtFull(exam.end_at))}</div></td>
                   <td>${exam.question_count} 题<div class="cell-sub">${exam.max_score} 分 · ${exam.duration_minutes} 分钟</div></td>
                   <td>${exam.attempt_count || 0} 次<div class="cell-sub">${exam.editable ? '可编辑' : '已有作答，锁定'}</div></td>
                   <td class="col-actions"><div class="row-actions">
                     <button class="btn btn-soft btn-sm" data-exam-edit="${esc(exam.exam_id)}" type="button" ${exam.editable ? '' : 'disabled title="已有作答记录，不能修改"'}>${icon('edit')}编辑</button>
+                    <button class="btn btn-ghost btn-sm" data-exam-copy="${esc(exam.exam_id)}" type="button">${icon('copy')}复制</button>
+                    ${exam.result_policy === 'never' && !exam.results_released ? `<button class="btn btn-ghost btn-sm" data-exam-release="${esc(exam.exam_id)}" type="button">${icon('check')}发布成绩</button>` : ''}
                     <button class="btn btn-ghost btn-sm" data-exam-results="${esc(exam.exam_id)}" type="button">${icon('activity')}成绩</button>
                   </div></td>
                 </tr>`).join('') : `<tr><td colspan="6">${emptyState('exam', '暂无考试', '点击右上角新建考试并编排题目。')}</td></tr>`}</tbody>
@@ -630,6 +679,45 @@
         root.querySelector('#exam-new').addEventListener('click', () => openEditor(null));
         root.querySelectorAll('[data-exam-edit]').forEach((btn) => btn.addEventListener('click', () => openEditor(items.find((e) => e.exam_id === btn.dataset.examEdit))));
         root.querySelectorAll('[data-exam-results]').forEach((btn) => btn.addEventListener('click', () => openResults(btn.dataset.examResults)));
+        root.querySelectorAll('[data-exam-copy]').forEach((btn) => btn.addEventListener('click', async () => {
+          const source = items.find((e) => e.exam_id === btn.dataset.examCopy);
+          if (!source) return;
+          const ok = await A.confirm({
+            title: `复制考试 ${source.title}`,
+            message: '将复制考试配置和全部题目，创建一个未发布的新考试；原作答记录不会复制。',
+            okText: '复制为草稿',
+          });
+          if (!ok) return;
+          try {
+            await A.api(`/api/v1/exam-management/${encodeURIComponent(source.exam_id)}/copy`, { method: 'POST', body: {} });
+            A.toast('已复制为新考试草稿');
+            data = await A.api('/api/v1/exam-management');
+            items = data.items || [];
+            audience = data.audience || audience;
+            paint();
+          } catch (err) {
+            A.toast(err.message || '复制失败', 'error');
+          }
+        }));
+        root.querySelectorAll('[data-exam-release]').forEach((btn) => btn.addEventListener('click', async () => {
+          const exam = items.find((e) => e.exam_id === btn.dataset.examRelease);
+          if (!exam) return;
+          const ok = await A.confirm({
+            title: `发布 ${exam.title} 的成绩`,
+            message: '发布后，参加考试的学生可以查看自己的成绩；该操作暂不支持撤销。',
+            okText: '发布成绩',
+          });
+          if (!ok) return;
+          try {
+            await A.api(`/api/v1/exam-management/${encodeURIComponent(exam.exam_id)}/release-results`, { method: 'POST', body: {} });
+            A.toast('成绩已向学生发布');
+            data = await A.api('/api/v1/exam-management');
+            items = data.items || [];
+            paint();
+          } catch (err) {
+            A.toast(err.message || '发布失败', 'error');
+          }
+        }));
       };
 
       const openEditor = (existing) => {
@@ -642,6 +730,8 @@
           duration_minutes: 30,
           attempts_allowed: 1,
           result_policy: 'immediate',
+          pass_percent: 60,
+          score_policy: 'latest',
           shuffle_questions: false,
           published: true,
           audience_type: 'all',
@@ -673,6 +763,8 @@
               <div class="form-field"><label for="ex-duration">作答时长（分钟）</label><input id="ex-duration" type="number" min="1" max="480" value="${esc(exam.duration_minutes)}"></div>
               <div class="form-field"><label for="ex-attempts">允许作答次数</label><input id="ex-attempts" type="number" min="1" max="20" value="${esc(exam.attempts_allowed)}"></div>
               <div class="form-field"><label for="ex-policy">成绩公布策略</label><select id="ex-policy" class="select-input"><option value="immediate" ${exam.result_policy === 'immediate' ? 'selected' : ''}>提交后立即公布</option><option value="after_deadline" ${exam.result_policy === 'after_deadline' ? 'selected' : ''}>考试截止后公布</option><option value="never" ${exam.result_policy === 'never' ? 'selected' : ''}>由教师统一发布</option></select></div>
+              <div class="form-field"><label for="ex-pass">及格线（%）</label><input id="ex-pass" type="number" min="1" max="100" value="${esc(exam.pass_percent || 60)}"></div>
+              <div class="form-field"><label for="ex-score-policy">多次作答计分</label><select id="ex-score-policy" class="select-input"><option value="latest" ${exam.score_policy === 'latest' ? 'selected' : ''}>最近一次提交</option><option value="first" ${exam.score_policy === 'first' ? 'selected' : ''}>第一次提交</option><option value="highest" ${exam.score_policy === 'highest' ? 'selected' : ''}>最高成绩</option></select></div>
               <div class="form-field"><label for="ex-desc">考试说明</label><input id="ex-desc" value="${esc(exam.description || '')}" placeholder="可选说明"></div>
             </div>
             <div class="form-field">
@@ -703,7 +795,12 @@
             <div class="toolbar"><label class="field-inline"><input id="ex-published" type="checkbox" ${exam.published ? 'checked' : ''}>发布给学生</label><label class="field-inline"><input id="ex-shuffle" type="checkbox" ${exam.shuffle_questions ? 'checked' : ''}>题目乱序</label></div>
             <h4 class="sub-title">题目列表</h4>
             <div id="eq-drafts" class="exam-drafts"></div>
-            <button class="btn btn-ghost btn-sm" id="eq-add" type="button">${icon('plus')}添加题目</button>
+            <div class="row-actions">
+              <button class="btn btn-ghost btn-sm" id="eq-add" type="button">${icon('plus')}添加题目</button>
+              <button class="btn btn-ghost btn-sm" id="eq-import" type="button">${icon('fileText')}导入题目 JSON</button>
+              <button class="btn btn-ghost btn-sm" id="eq-export" type="button">${icon('download')}导出当前题目</button>
+              <input id="eq-file" type="file" accept=".json,application/json" hidden>
+            </div>
             <div id="exam-editor-error" class="auth-error" hidden></div>
             <div class="confirm-actions"><button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" id="exam-editor-save" type="submit">保存考试</button></div>
           </form>`, { className: 'modal-wide' });
@@ -791,6 +888,48 @@
           paintDrafts();
           list.lastElementChild?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         });
+        host.querySelector('#eq-import').addEventListener('click', () => host.querySelector('#eq-file').click());
+        host.querySelector('#eq-file').addEventListener('change', async (event) => {
+          const file = event.target.files && event.target.files[0];
+          if (!file) return;
+          try {
+            const parsed = JSON.parse(await file.text());
+            if (!Array.isArray(parsed)) throw new Error('JSON 顶层必须是题目数组');
+            const imported = parsed.map((item) => ({
+              question_id: '',
+              prompt: String(item.prompt || '').trim(),
+              question_type: ['text', 'single_choice', 'multiple_choice', 'code'].includes(item.question_type) ? item.question_type : 'text',
+              optionsText: optionLines(Array.isArray(item.options) ? item.options : []),
+              answer_key: String(item.answer_key || '').trim(),
+              points: Math.max(1, Number(item.points || 10)),
+            })).filter((item) => item.prompt && item.answer_key);
+            if (!imported.length) throw new Error('没有找到包含题干、答案的有效题目');
+            drafts.push(...imported);
+            paintDrafts();
+            A.toast(`已导入 ${imported.length} 道题目`);
+          } catch (err) {
+            A.toast(err.message || '题目 JSON 解析失败', 'error');
+          } finally {
+            event.target.value = '';
+          }
+        });
+        host.querySelector('#eq-export').addEventListener('click', () => {
+          const payload = drafts.map((q) => ({
+            prompt: String(q.prompt || '').trim(),
+            question_type: q.question_type || 'text',
+            options: ['single_choice', 'multiple_choice'].includes(q.question_type) ? parseOptionLines(q.optionsText) : [],
+            answer_key: String(q.answer_key || '').trim(),
+            points: Number(q.points || 10),
+          }));
+          const url = URL.createObjectURL(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }));
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = `${exam.exam_id}-questions.json`;
+          document.body.appendChild(link);
+          link.click();
+          link.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        });
         host.addEventListener('submit', async (event) => {
           event.preventDefault();
           const errBox = host.querySelector('#exam-editor-error');
@@ -815,6 +954,8 @@
               duration_minutes: Number(host.querySelector('#ex-duration').value),
               attempts_allowed: Number(host.querySelector('#ex-attempts').value),
               result_policy: host.querySelector('#ex-policy').value,
+              pass_percent: Number(host.querySelector('#ex-pass').value),
+              score_policy: host.querySelector('#ex-score-policy').value,
               published: host.querySelector('#ex-published').checked,
               shuffle_questions: host.querySelector('#ex-shuffle').checked,
               audience_type: audienceType,
@@ -858,7 +999,7 @@
               <div class="stat-strip">
                 ${miniStat('已提交人数', A.fmtNum(summary.submitted), 'blue', `应考 ${summary.assigned || 0} · 进行中 ${summary.in_progress || 0}`)}
                 ${miniStat('平均分', summary.average_score ?? '—', 'teal', `最高 ${summary.highest_score ?? '—'} / 最低 ${summary.lowest_score ?? '—'}`)}
-                ${miniStat('及格率', summary.pass_rate === null || summary.pass_rate === undefined ? '—' : `${summary.pass_rate}%`, 'green', '按总分的 60%')}
+                ${miniStat('及格率', summary.pass_rate === null || summary.pass_rate === undefined ? '—' : `${summary.pass_rate}%`, 'green', `按总分的 ${summary.pass_percent || 60}%`)}
                 ${miniStat('提交人次', A.fmtNum(summary.submitted_attempts || 0), 'violet', `未开始 ${summary.not_started || 0} · ${exam.question_count} 道题`)}
               </div>
               <h4 class="sub-title">逐题正确率</h4>

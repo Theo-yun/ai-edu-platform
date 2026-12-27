@@ -494,6 +494,22 @@ def test_exam_audience_supports_class_and_multiple_students(live):
     created = json.loads(text)
     assert created["target_accounts"] == ["alice", "bob"]
     assert created["audience_label"] == "指定学生（2 人）"
+    code, text = _request(
+        base + "/api/v1/exam-management/class-exam/copy",
+        method="POST",
+        headers=teacher,
+        data={},
+    )
+    assert code == 201
+    copied = json.loads(text)
+    assert copied["exam_id"] != "class-exam" and copied["published"] is False and copied["editable"] is True
+    code, text = _request(
+        base + "/api/v1/exam-management/class-exam/release-results",
+        method="POST",
+        headers=teacher,
+        data={},
+    )
+    assert code == 200 and json.loads(text)["results_released"] is True
 
 
 def test_overview_events_repos_and_assessment_list(live):

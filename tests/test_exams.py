@@ -7,11 +7,13 @@ import pytest
 from packages.ai_edu.authz import Forbidden
 from packages.ai_edu.exams import (
     DraftConflict,
+    copy_exam,
     current_attempt,
     exam_results,
     finalize_expired_attempts,
     get_attempt,
     management_exams,
+    release_exam_results,
     save_draft,
     save_exam_management,
     start_attempt,
@@ -161,6 +163,30 @@ def test_after_deadline_result_policy_hides_until_exam_end(db):
     assert revealed["score"] == 100 and len(revealed["results"]) == 2
 
 
+def test_manual_result_release_and_exam_copy(db):
+    _seed_exam(db, result_policy="never")
+    started = start_attempt(db, "exam-1", ALICE)
+    submitted = submit_attempt(
+        db,
+        started["attempt_id"],
+        ALICE,
+        {"revision": started["revision"], "answers": {"q1": "2", "q2": "SYN-ACK"}},
+    )
+    assert submitted["score"] is None and submitted["results_revealed"] is False
+    released = release_exam_results(db, "exam-1")
+    assert released["results_released"] is True
+    revealed = get_attempt(db, started["attempt_id"], ALICE)
+    assert revealed["score"] == 100 and len(revealed["results"]) == 2
+
+    copied = copy_exam(db, "exam-1")
+    assert copied["exam_id"] != "exam-1"
+    assert copied["title"] == "正式考试（副本）"
+    assert copied["published"] is False and copied["editable"] is True
+    assert copied["question_count"] == 2
+    assert all(q["question_id"].startswith(copied["exam_id"]) for q in copied["questions"])
+    assert copied["results_released"] is False
+
+
 def test_exam_window_and_publish_checks(db):
     _seed_exam(db, start_at="2099-01-01T00:00:00Z")
     with pytest.raises(BadRequest, match="尚未开始"):
@@ -283,6 +309,12 @@ def test_result_analytics_counts_students_not_attempts_and_only_real_answers(db)
     by_id = {item["question_id"]: item for item in analytics["per_question"]}
     assert by_id["q1"]["answered"] == 1 and by_id["q1"]["correct_rate"] == 100.0
     assert by_id["q2"]["answered"] == 1 and by_id["q2"]["correct_rate"] == 100.0
+    db.execute("UPDATE exams SET score_policy = 'first' WHERE exam_id = 'exam-1'")
+    first_policy = exam_results(db, "exam-1")["summary"]
+    assert first_policy["average_score"] == 40.0 and first_policy["score_basis"].startswith("first_")
+    db.execute("UPDATE exams SET score_policy = 'highest', pass_percent = 70 WHERE exam_id = 'exam-1'")
+    strict = exam_results(db, "exam-1")["summary"]
+    assert strict["highest_score"] == 60 and strict["pass_percent"] == 70 and strict["pass_rate"] == 0.0
 
 
 def test_management_rejects_invalid_choice_answer(db):

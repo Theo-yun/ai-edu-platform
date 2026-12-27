@@ -80,11 +80,13 @@ from .db import Database
 from .exams import (
     DraftConflict,
     ExamAutoSubmitWorker,
+    copy_exam,
     current_attempt,
     exam_results,
     get_attempt,
     list_exams,
     management_exams,
+    release_exam_results,
     save_draft,
     save_exam_management,
     start_attempt,
@@ -167,6 +169,8 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("POST", re.compile(r"^/api/v1/exam-attempts/(?P<attempt_id>[A-Za-z0-9._\-]+)/submit$"), "/api/v1/exam-attempts/{attempt_id}/submit", "exam_attempt_submit"),
     ("GET", re.compile(r"^/api/v1/exam-management/?$"), "/api/v1/exam-management", "exam_management_list"),
     ("POST", re.compile(r"^/api/v1/exam-management/?$"), "/api/v1/exam-management", "exam_management_save"),
+    ("POST", re.compile(r"^/api/v1/exam-management/(?P<exam_id>[A-Za-z0-9._\-]+)/copy$"), "/api/v1/exam-management/{exam_id}/copy", "exam_copy"),
+    ("POST", re.compile(r"^/api/v1/exam-management/(?P<exam_id>[A-Za-z0-9._\-]+)/release-results$"), "/api/v1/exam-management/{exam_id}/release-results", "exam_release_results"),
     ("GET", re.compile(r"^/api/v1/exams/(?P<exam_id>[A-Za-z0-9._\-]+)/results$"), "/api/v1/exams/{exam_id}/results", "exam_results"),
     ("GET", re.compile(r"^/api/v1/users$"), "/api/v1/users", "users_list"),
     ("POST", re.compile(r"^/api/v1/users$"), "/api/v1/users", "users_create"),
@@ -230,6 +234,8 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "exam_attempt_submit": ("exams.submit",),
     "exam_management_list": ("exams.manage",),
     "exam_management_save": ("exams.manage",),
+    "exam_copy": ("exams.manage",),
+    "exam_release_results": ("exams.manage",),
     "exam_results": ("exams.manage",),
     "users_list": ("users.manage",),
     "users_create": ("users.manage",),
@@ -1086,6 +1092,35 @@ class Handler(BaseHTTPRequestHandler):
             target=record["exam_id"],
             ip=self._client_ip(),
             detail={"title": record["title"], "question_count": record["question_count"]},
+        )
+        self._json(200, record)
+        return 200
+
+    def handle_exam_copy(self, exam_id: str, query) -> int:
+        payload = self._read_json()
+        record = copy_exam(self.db, exam_id, title=payload.get("title"))
+        audit(
+            self.db,
+            "exam.manage",
+            actor=self.current_user["username"],
+            role=self.current_user["role"],
+            target=record["exam_id"],
+            ip=self._client_ip(),
+            detail={"copied_from": exam_id, "title": record["title"]},
+        )
+        self._json(201, record)
+        return 201
+
+    def handle_exam_release_results(self, exam_id: str, query) -> int:
+        record = release_exam_results(self.db, exam_id)
+        audit(
+            self.db,
+            "exam.manage",
+            actor=self.current_user["username"],
+            role=self.current_user["role"],
+            target=exam_id,
+            ip=self._client_ip(),
+            detail={"action": "release_results", "results_released_at": record.get("results_released_at")},
         )
         self._json(200, record)
         return 200
