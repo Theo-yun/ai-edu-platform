@@ -63,6 +63,7 @@ assert.match(appCss, /@keyframes modalIn\s*\{[\s\S]*?translate\(-50%,\s*6px\)[\s
 const appJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'assets', 'app.js'), 'utf8');
 const coreJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'assets', 'core.js'), 'utf8');
 const viewsJs = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'assets', 'views.js'), 'utf8');
+const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'frontend', 'index.html'), 'utf8');
 assert.match(appJs, /must_change_password/);
 assert.match(appJs, /dismissible:\s*!force/);
 assert.match(coreJs, /close\(force = false\)/);
@@ -77,6 +78,10 @@ assert.match(viewsJs, /data-student-account/);
 assert.match(viewsJs, /audience_type/);
 assert.match(viewsJs, /指定学生（可多选）/);
 assert.match(viewsJs, /\/repos`, \{ method: 'POST'/);
+assert.match(viewsJs, /function classOptionsHtml/);
+assert.match(viewsJs, /新增班级/);
+assert.match(viewsJs, /id="nu-class-new"/);
+assert.match(indexHtml, /views\.js\?v=20261227-class-picker/);
 assert.match(appCss, /\.audience-students\s*\{[\s\S]*?max-height:/);
 assert.match(appCss, /\.form-field \.audience-student input\[type="checkbox"\]/);
 

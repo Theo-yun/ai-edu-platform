@@ -1065,11 +1065,17 @@ class Handler(BaseHTTPRequestHandler):
     # -- 用户管理（管理员） -------------------------------------------------
     def handle_users_list(self, query) -> int:
         rows = list_users(self.db)
+        class_rows = [
+            item
+            for item in assignment_audience(self.db)["classes"]
+            if item.get("class_name") != "未分班"
+        ]
         self._json(
             200,
             {
                 "count": len(rows),
                 "items": rows,
+                "classes": class_rows,
                 "roles": [
                     {"role": role, "label": label, "permissions": sorted(permissions_for(role))}
                     for role, label in ROLE_LABELS.items()

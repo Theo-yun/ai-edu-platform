@@ -1983,6 +1983,35 @@
   }
 
   const PASSWORD_RULE = '至少 10 位，且包含大写字母、小写字母、数字、符号中的至少三类';
+  const NEW_CLASS_VALUE = '__new_class__';
+
+  function classOptionsHtml(classes, current) {
+    const entries = (classes || []).filter((item) => item && item.class_name && item.class_name !== '未分班');
+    const names = new Set(entries.map((item) => item.class_name));
+    const options = entries.map((item) => `<option value="${esc(item.class_name)}">${esc(item.class_name)}（${A.fmtNum(item.count || 0)} 人）</option>`);
+    if (current && current !== '未分班' && !names.has(current)) {
+      options.unshift(`<option value="${esc(current)}">${esc(current)}（当前班级）</option>`);
+    }
+    return `<option value="">未分班</option>${options.join('')}<option value="${NEW_CLASS_VALUE}">＋新增班级…</option>`;
+  }
+
+  function bindClassPicker(select, newInput, current) {
+    if (!select || !newInput) return;
+    if (current && current !== '未分班') select.value = current;
+    const sync = () => {
+      const creating = select.value === NEW_CLASS_VALUE;
+      newInput.hidden = !creating;
+      newInput.required = creating;
+    };
+    select.addEventListener('change', sync);
+    sync();
+  }
+
+  function pickedClassName(select, newInput) {
+    if (!select) return '';
+    if (select.value === NEW_CLASS_VALUE) return (newInput && newInput.value || '').trim();
+    return (select.value || '').trim();
+  }
 
   function showOnboardingResult(result) {
     const labels = {
@@ -2025,7 +2054,7 @@
     document.getElementById('onboard-done').addEventListener('click', () => A.modal.close(true));
   }
 
-  function openRealAccountOnboardingModal(roles, onboarding, onDone) {
+  function openRealAccountOnboardingModal(roles, onboarding, classes, onDone) {
     const giteaReady = !!(onboarding && onboarding.gitea_provisioning_enabled);
     A.modal.open(`
       <form id="real-account-form" class="modal-form" autocomplete="off" novalidate>
@@ -2043,7 +2072,7 @@
         </div>
         <div class="form-grid-2">
           <div class="form-field"><label for="ra-student-no">学号 <span id="ra-student-required">*</span></label><input id="ra-student-no" type="text" placeholder="学生账号必填，例如 2328921001"></div>
-          <div class="form-field"><label for="ra-class">班级（用于作业派发）</label><input id="ra-class" type="text" placeholder="例如 计科2301班；留空归入未分班"></div>
+          <div class="form-field"><label for="ra-class">班级归属（用于作业派发）</label><select id="ra-class">${classOptionsHtml(classes, '')}</select><input id="ra-class-new" class="class-new-input" type="text" placeholder="输入新班级名称，例如 计科2302班" hidden></div>
         </div>
         <div class="form-field"><label for="ra-password">指定初始密码（可选）</label><input id="ra-password" type="password" autocomplete="new-password" placeholder="新账号留空自动生成；已有账号补建 Gitea 时请填写"></div>
         <div class="toolbar"><label class="field-inline"><input id="ra-gitea" type="checkbox" ${giteaReady ? 'checked' : 'disabled'}>同时创建 Gitea 同名账号</label><span class="muted small">${giteaReady ? '管理员令牌已配置，将尝试同步创建' : '当前未配置 GITEA_ADMIN_TOKEN，先创建实名映射与门户账号'}</span></div>
@@ -2056,6 +2085,9 @@
       </form>`, { className: 'modal-md' });
     const form = document.getElementById('real-account-form');
     const roleEl = document.getElementById('ra-role');
+    const classSelect = document.getElementById('ra-class');
+    const classNew = document.getElementById('ra-class-new');
+    bindClassPicker(classSelect, classNew, '');
     const requiredHint = document.getElementById('ra-student-required');
     const errBox = document.getElementById('ra-error');
     const submit = document.getElementById('ra-submit');
@@ -2066,13 +2098,14 @@
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const value = (id) => (document.getElementById(id).value || '').trim();
+      if (roleEl.value === 'student' && classSelect.value === NEW_CLASS_VALUE && !value('ra-class-new')) return fail('请输入新班级名称');
       const payload = {
         username: value('ra-username').toLowerCase(),
         role: roleEl.value,
         display_name: value('ra-display'),
         email: value('ra-email').toLowerCase(),
         student_no: value('ra-student-no'),
-        class_name: roleEl.value === 'student' ? value('ra-class') || undefined : undefined,
+        class_name: roleEl.value === 'student' ? pickedClassName(classSelect, classNew) || undefined : undefined,
         initial_password: document.getElementById('ra-password').value || undefined,
         provision_gitea: giteaReady && document.getElementById('ra-gitea').checked,
       };
@@ -2094,7 +2127,7 @@
     setTimeout(() => document.getElementById('ra-username').focus(), 30);
   }
 
-  function openUserCreateModal(roles, onDone) {
+  function openUserCreateModal(roles, classes, onDone) {
     A.modal.open(`
       <form id="user-create-form" class="modal-form" autocomplete="off" novalidate>
         <div class="modal-form-head">
@@ -2119,7 +2152,7 @@
           <div class="form-field"><label for="nu-account">关联学生账号</label><input id="nu-account" type="text" placeholder="学生默认与用户名一致"></div>
           <div class="form-field"><label for="nu-student-no">学号</label><input id="nu-student-no" type="text" placeholder="例如 2328921001"></div>
         </div>
-        <div class="form-field"><label for="nu-class">班级（用于作业派发）</label><input id="nu-class" type="text" placeholder="例如 计科2301班；学生留空归入未分班"></div>
+        <div class="form-field"><label for="nu-class">班级归属（用于作业派发）</label><select id="nu-class">${classOptionsHtml(classes, '')}</select><input id="nu-class-new" class="class-new-input" type="text" placeholder="输入新班级名称，例如 计科2302班" hidden></div>
         <div class="form-grid-2">
           <div class="form-field"><label for="nu-password">初始密码 *</label><input id="nu-password" type="password" autocomplete="new-password" placeholder="输入初始密码"></div>
           <div class="form-field"><label for="nu-password2">确认密码 *</label><input id="nu-password2" type="password" autocomplete="new-password" placeholder="再次输入"></div>
@@ -2134,6 +2167,9 @@
     const form = document.getElementById('user-create-form');
     const errBox = document.getElementById('nu-error');
     const submit = document.getElementById('nu-submit');
+    const classSelect = document.getElementById('nu-class');
+    const classNew = document.getElementById('nu-class-new');
+    bindClassPicker(classSelect, classNew, '');
     const fail = (msg) => { errBox.hidden = false; errBox.textContent = msg; };
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -2144,6 +2180,7 @@
       if (!username) return fail('请填写用户名');
       if (!password) return fail('请填写初始密码');
       if (password !== password2) return fail('两次输入的密码不一致');
+      if (classSelect.value === NEW_CLASS_VALUE && !value('nu-class-new')) return fail('请输入新班级名称');
       errBox.hidden = true;
       submit.disabled = true;
       submit.textContent = '正在创建…';
@@ -2158,7 +2195,7 @@
             email: value('nu-email') || undefined,
             account: value('nu-account') || undefined,
             student_no: value('nu-student-no') || undefined,
-            class_name: value('nu-class') || undefined,
+            class_name: document.getElementById('nu-role').value === 'student' ? pickedClassName(classSelect, classNew) || undefined : undefined,
           },
         });
         A.modal.close();
@@ -2173,7 +2210,7 @@
     setTimeout(() => { const el = document.getElementById('nu-username'); if (el) el.focus(); }, 30);
   }
 
-  function openUserEditModal(user, roles, selfName, onDone) {
+  function openUserEditModal(user, roles, classes, selfName, onDone) {
     const isSelf = user.username === selfName;
     A.modal.open(`
       <form id="user-edit-form" class="modal-form" autocomplete="off" novalidate>
@@ -2200,8 +2237,9 @@
             <input id="eu-account" type="text" value="${esc(user.account || '')}" placeholder="学生登录后看到的账号名">
           </div>
           <div class="form-field">
-            <label for="eu-class">班级（用于作业派发）</label>
-            <input id="eu-class" type="text" value="${esc(user.class_name || '')}" placeholder="例如 计科2301班">
+            <label for="eu-class">班级归属（用于作业派发）</label>
+            <select id="eu-class">${classOptionsHtml(classes, user.class_name || '')}</select>
+            <input id="eu-class-new" class="class-new-input" type="text" placeholder="输入新班级名称，例如 计科2302班" hidden>
           </div>
         </div>
         <span class="field-hint">${icon('info')}<span>学生只能查看该账号名下的学习记录、仓库与测评；班级留空时归入“未分班”。</span></span>
@@ -2214,16 +2252,20 @@
     const form = document.getElementById('user-edit-form');
     const errBox = document.getElementById('eu-error');
     const submit = document.getElementById('eu-submit');
+    const classSelect = document.getElementById('eu-class');
+    const classNew = document.getElementById('eu-class-new');
+    bindClassPicker(classSelect, classNew, user.class_name || '');
     const fail = (msg) => { errBox.hidden = false; errBox.textContent = msg; };
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const value = (id) => (document.getElementById(id).value || '').trim();
+      if (classSelect.value === NEW_CLASS_VALUE && !value('eu-class-new')) return fail('请输入新班级名称');
       const patch = {
         display_name: value('eu-display') || null,
         email: value('eu-email') || null,
         student_no: value('eu-student-no') || null,
         account: value('eu-account') || null,
-        class_name: value('eu-class') || null,
+        class_name: pickedClassName(classSelect, classNew) || null,
       };
       if (!isSelf) {
         const nextRole = document.getElementById('eu-role').value;
@@ -2326,6 +2368,7 @@
       if (ctx.stale()) return;
       let items = data.items || [];
       const roles = data.roles || [];
+      const classes = data.classes || [];
       const catalog = data.permission_catalog || {};
       const selfName = (A.state.user && A.state.user.username) || '';
 
@@ -2438,8 +2481,8 @@
 
       paint();
 
-      root.querySelector('#user-onboard').addEventListener('click', () => openRealAccountOnboardingModal(roles, data.onboarding || {}, reload));
-      root.querySelector('#user-new').addEventListener('click', () => openUserCreateModal(roles, reload));
+      root.querySelector('#user-onboard').addEventListener('click', () => openRealAccountOnboardingModal(roles, data.onboarding || {}, classes, reload));
+      root.querySelector('#user-new').addEventListener('click', () => openUserCreateModal(roles, classes, reload));
       root.querySelector('#user-search').addEventListener('input', (e) => {
         query = e.target.value;
         A.updateQuery({ q: query.trim() });
@@ -2465,7 +2508,7 @@
         if (!user) return;
         const act = btn.dataset.act;
         if (act === 'edit') {
-          openUserEditModal(user, roles, selfName, reload);
+          openUserEditModal(user, roles, classes, selfName, reload);
           return;
         }
         if (act === 'reset') {

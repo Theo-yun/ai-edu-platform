@@ -735,6 +735,7 @@ def test_teacher_assignment_dispatch_and_student_status_flow(live, monkeypatch):
 def test_assignment_audience_supports_class_and_multi_student_targets(live):
     base, db = live["base"], live["db"]
     teacher = live["sessions"]["teacher"]["headers"]
+    admin = live["sessions"]["admin"]["headers"]
     alice = live["sessions"]["alice"]["headers"]
     bob = live["sessions"]["bob"]["headers"]
 
@@ -751,6 +752,12 @@ def test_assignment_audience_supports_class_and_multi_student_targets(live):
     }
     code, _ = _request(base + "/api/v1/assignments/audience", headers=alice)
     assert code == 403
+    code, text = _request(base + "/api/v1/users", headers=admin)
+    assert code == 200
+    assert json.loads(text)["classes"] == [
+        {"class_name": "计科2301班", "count": 1},
+        {"class_name": "软件2302班", "count": 1},
+    ]
 
     class_payload = {
         "title": "计科班函数作业",
