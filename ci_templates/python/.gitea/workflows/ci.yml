@@ -69,12 +69,11 @@ jobs:
           python3 -m pip install --quiet --force-reinstall dist/*.whl || python3 -m pip install --quiet --break-system-packages --force-reinstall dist/*.whl
           python3 -c "from homework.calculator import add; assert add(1, 2) == 3"
           ls -lh dist/*
-      - name: Upload wheel artifact
-        uses: https://gitea.com/actions/upload-artifact@v3
-        with:
-          name: python-wheel
-          path: dist/*.whl
-          if-no-files-found: error
+      - name: Record wheel checksum
+        shell: bash
+        run: |
+          test -n "$(find dist -maxdepth 1 -name '*.whl' -print -quit)"
+          sha256sum dist/*.whl
 
   assess:
     runs-on: ubuntu-latest
@@ -120,6 +119,7 @@ jobs:
         env:
           AI_EDU_WEBHOOK_URL: http://ai-edu:8080/webhooks/gitea
           WEBHOOK_SECRET: ${{ secrets.AI_EDU_WEBHOOK_SECRET }}
+          STUDENT_EMAIL: ${{ secrets.STUDENT_EMAIL }}
           RUN_ID: ${{ gitea.run_id }}
           JOB_RESULTS: "lint=${{ needs.lint.result }} test=${{ needs.test.result }} assess=${{ needs.assess.result }}"
         run: |
@@ -144,7 +144,7 @@ jobs:
           conclusion = "success" if pairs and all(v == "success" for _, v in pairs) else "failure"
           now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           repo = os.environ.get("GITHUB_REPOSITORY") or "/".join(git("remote", "get-url", "origin").rsplit("/", 2)[-2:]).removesuffix(".git")
-          email = git("log", "-1", "--format=%ae").lower()
+          email = (os.environ.get("STUDENT_EMAIL") or git("log", "-1", "--format=%ae")).strip().lower()
           run_id = os.environ.get("RUN_ID") or os.environ.get("GITHUB_RUN_ID") or f"local-{now}"
           payload = {
               "action": "completed",

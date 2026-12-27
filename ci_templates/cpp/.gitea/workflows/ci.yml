@@ -44,12 +44,11 @@ jobs:
           tar -czf dist/cpp-test-calculator-linux-x86_64.tar.gz -C build test_calculator
           cp coverage.xml dist/coverage.xml
           ls -lh dist/*
-      - name: Upload C++ artifacts
-        uses: https://gitea.com/actions/upload-artifact@v3
-        with:
-          name: cpp-build-and-coverage
-          path: dist/*
-          if-no-files-found: error
+      - name: Record C++ artifact checksums
+        shell: bash
+        run: |
+          test -n "$(find dist -maxdepth 1 -type f -print -quit)"
+          sha256sum dist/*
 
   report:
     name: report-ci-result
@@ -70,6 +69,7 @@ jobs:
         env:
           AI_EDU_WEBHOOK_URL: http://ai-edu:8080/webhooks/gitea
           WEBHOOK_SECRET: ${{ secrets.AI_EDU_WEBHOOK_SECRET }}
+          STUDENT_EMAIL: ${{ secrets.STUDENT_EMAIL }}
           RUN_ID: ${{ gitea.run_id }}
           JOB_RESULTS: "build_test=${{ needs.build_test.result }}"
         run: |
@@ -94,7 +94,7 @@ jobs:
           conclusion = "success" if pairs and all(v == "success" for _, v in pairs) else "failure"
           now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           repo = os.environ.get("GITHUB_REPOSITORY") or "/".join(git("remote", "get-url", "origin").rsplit("/", 2)[-2:]).removesuffix(".git")
-          email = git("log", "-1", "--format=%ae").lower()
+          email = (os.environ.get("STUDENT_EMAIL") or git("log", "-1", "--format=%ae")).strip().lower()
           run_id = os.environ.get("RUN_ID") or os.environ.get("GITHUB_RUN_ID") or f"local-{now}"
           payload = {
               "action": "completed",

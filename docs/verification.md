@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **111 passed** |
+| 自动化测试 | `python -m pytest` | **114 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -63,9 +63,9 @@
 1. `judge()` 不再接受单次自动判分，也不再只比较首尾；新增 `通过→失败→通过` 与空失败签名测试。
 2. 信号与自动测评均改为提交作者优先；作者与操作者冲突或无法实名映射时拒绝归属。
 3. Docker CLI 与 Docker Engine 自测补齐受控 flaky 注入，三个后端统一为 5/5。
-4. Python CI 模板构建并上传 wheel；C++ CI 模板执行 gcovr 覆盖率并将二进制和覆盖率 XML 上传为制品。
-5. Nginx 为 `/api/actions_pipeline/` 增加 Gitea 路由，修复制品上传被 `/api/` 错转发到 AI_EDU 的部署缺陷。
-6. Gitea 模板仓库已同步最终工作流；本地自签证书环境完成真实 Actions 制品验证后，临时 Runner 调整已恢复。
+4. Python CI 模板构建 wheel；C++ CI 模板执行 gcovr 覆盖率并打包二进制和覆盖率 XML。为消除外网 Action 依赖，当前模板改为在作业内校验产物并输出 SHA-256 日志，不再调用 `gitea.com/actions/*`。
+5. Nginx 保留 `/api/actions_pipeline/` 到 Gitea 的路由兼容历史制品路径；当前学生作业流程不依赖该接口。
+6. Gitea 模板仓库已同步最终工作流；Python、C++ 模板分别在 run 77、78 全部作业成功。
 7. 最终代码同步并重建 WSL2 演示栈的 AI_EDU/判分镜像：`grader` engine 自测 5/5、自动测评接口返回 `PASS`、`demo_check.sh` **37/37** 通过、Nginx 配置校验通过、Helm 模板与 Kustomize 渲染通过。
 8. 自动测评新增 `assessment_jobs`：Webhook 先持久化再确认；worker 条件抢占、租约回收、指数退避重试和队列指标均已实现。真实 PostgreSQL 临时库验证：首次瞬时失败后任务为 `pending`，重试后 `done`、`attempts=2`、结论 `PASS`。
 9. Compose 新部署支持独立 `gitea` 数据库/角色，旧 `.env` 未设置时自动回退；一次性 PostgreSQL 数据卷已实测成功创建并登录独立 `gitea` 库。
@@ -90,6 +90,7 @@
 28. 自动仓库联动配置：仓库存在或新建后统一幂等检查并安装 `push` Webhook（`http://ai-edu:8080/webhooks/gitea`）、Actions Secret `AI_EDU_WEBHOOK_SECRET` 与 `STUDENT_EMAIL`；缺失即补、已存在跳过。学生首次点击和教师“准备学生仓库”都会执行自愈，避免“Gitea 仓库有提交但门户无信号、状态不变”。测试覆盖 C++ 模板选择、Webhook/两个 Secret 的调用与载荷；已有仓库可重新点击补齐配置。WSL 已对 `theo/project-a` 执行自愈，确认 Hook 和两个 Secret 均存在。
 29. PostgreSQL 增量物化兼容：修复 `_ConnectionProxy.executemany()` 错误调用 psycopg Connection 的问题，改为在 cursor 上执行；测试 fake 明确移除 Connection.executemany，防止只通过 SQLite 的行为掩盖 PostgreSQL 缺陷。
 30. Gitea 网页提交实名映射：Gitea 网页编辑生成的 `login@noreply.<已配置域名>` 邮箱由适配器调用 Gitea 管理员 API 反查该用户真实邮箱，再交给核心按 `identities.email` 精确映射；非当前 Gitea 域名的 noreply 邮箱不会反查，防伪造。历史已入库 noreply 事件不可改写，回补时追加新的纠正事件及幂等键，核心仍按同一 `signal_id` 生成 `code_commit`。WSL 回补 `theo/project-a` 后 `inserted=3`，生成 3 条归属 `theo` 的 `code_commit`；作业统计为 submitted=1 / graded=1；测评因两次 exit code 5 且无失败签名按规则为 `UNDETERMINED` 人工复核。
+31. 作业 CI 内网化与门户状态联动：Python/C++ 模板仓库拉取改为直接访问内网 `http://gitea:3000`，构建产物改为本地校验与 SHA-256 记录，并用契约测试禁止任何 `http(s)://` 外部 Action。上报步骤优先读取仓库已配置的 `STUDENT_EMAIL` Secret，避免平台为修复流水线产生的管理员提交把判分结果归到空账号。交付备份 `backups/opt10-ci-artifacts-20261227-160019.tar.gz`、`backups/opt11-ci-report-identity-20261227-160222.tar.gz`；WSL 在线工作流备份到 `backups/opt10-ci-artifacts-20261227T080035Z`、`backups/opt11-ci-report-identity-20261227T080230Z`。真实运行 run 82 全部成功，新 `build_test` 归属 `theo`，自动判分 `ci-theo-project-a-f576f2737d15` 为 `PASS`；`hw-f7a6fa8f1c` 统计为 assigned=56 / submitted=1 / graded=1 / passed=1。
 
 ## 5. 明确未覆盖或不可外推的边界
 
