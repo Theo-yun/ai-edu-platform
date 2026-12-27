@@ -836,6 +836,67 @@ def test_real_account_onboarding_and_forced_password_change(live, monkeypatch):
     assert code == 403
 
 
+def test_onboarding_upgrades_existing_local_user_and_creates_gitea(live, monkeypatch):
+    base = live["base"]
+    admin = live["sessions"]["admin"]["headers"]
+    calls: list[str] = []
+    monkeypatch.setattr(
+        GiteaAdapter,
+        "provision_account",
+        lambda self, username, email, display_name, password: (
+            calls.append(password) or {"status": "created", "message": "Gitea 账号已创建"}
+        ),
+    )
+    old_password = "Existing@2026pass"
+    new_initial = "ResetForGitea@2026"
+    code, _ = _request(
+        base + "/api/v1/users",
+        method="POST",
+        headers=admin,
+        data={
+            "username": "existinguser",
+            "password": old_password,
+            "role": "student",
+            "display_name": "已有账号",
+            "email": "existinguser@stu.edu.cn",
+            "student_no": "2328921101",
+        },
+    )
+    assert code == 201
+    code, text = _request(
+        base + "/api/v1/onboarding/accounts",
+        method="POST",
+        headers=admin,
+        data={
+            "username": "existinguser",
+            "role": "student",
+            "display_name": "已有账号",
+            "email": "existinguser@stu.edu.cn",
+            "student_no": "2328921101",
+            "initial_password": new_initial,
+            "provision_gitea": True,
+        },
+    )
+    assert code == 200
+    result = json.loads(text)
+    assert result["portal_status"] == "existing"
+    assert result["portal_password_updated"] is True
+    assert result["initial_password"] == new_initial
+    assert result["must_change_password"] is True
+    assert result["gitea"]["status"] == "created"
+    assert calls == [new_initial]
+    code, _ = _request(
+        base + "/api/v1/auth/login",
+        method="POST",
+        data={"username": "existinguser", "password": old_password},
+    )
+    assert code == 401
+    session = _login(base, "existinguser", new_initial)
+    assert session["user"]["must_change_password"] is True
+    code, _ = _request(base + "/api/v1/overview", headers=session["headers"])
+    assert code == 403
+
+
 def test_admin_user_management_password_and_audit(live):
     base = live["base"]
     admin = live["sessions"]["admin"]

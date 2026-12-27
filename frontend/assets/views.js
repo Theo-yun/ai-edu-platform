@@ -1748,10 +1748,10 @@
         </div>
         <div class="form-grid-2">
           <div class="form-field"><label for="ra-student-no">学号 <span id="ra-student-required">*</span></label><input id="ra-student-no" type="text" placeholder="学生账号必填，例如 2328921001"></div>
-          <div class="form-field"><label for="ra-password">指定初始密码（可选）</label><input id="ra-password" type="password" autocomplete="new-password" placeholder="留空则由系统随机生成"></div>
+          <div class="form-field"><label for="ra-password">指定初始密码（可选）</label><input id="ra-password" type="password" autocomplete="new-password" placeholder="新账号留空自动生成；已有账号补建 Gitea 时请填写"></div>
         </div>
         <div class="toolbar"><label class="field-inline"><input id="ra-gitea" type="checkbox" ${giteaReady ? 'checked' : 'disabled'}>同时创建 Gitea 同名账号</label><span class="muted small">${giteaReady ? '管理员令牌已配置，将尝试同步创建' : '当前未配置 GITEA_ADMIN_TOKEN，先创建实名映射与门户账号'}</span></div>
-        <p class="form-hint">${icon('info')}<span>${esc(PASSWORD_RULE)}。初始密码仅显示一次，首次登录会强制修改。</span></p>
+        <p class="form-hint">${icon('info')}<span>${esc(PASSWORD_RULE)}。新账号留空会自动生成；已有门户账号若需补建 Gitea，请在这里填写一个新的初始密码。密码仅显示一次，首次登录强制修改。</span></p>
         <div id="ra-error" class="auth-error" role="alert" hidden></div>
         <div class="confirm-actions">
           <button class="btn btn-ghost" type="button" data-modal-close>取消</button>

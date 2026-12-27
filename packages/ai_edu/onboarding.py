@@ -112,9 +112,10 @@ def provision_real_account(
                 raise BadRequest("同名门户账号已存在，但邮箱不一致")
             if str(user_row.get("account") or "") != username:
                 raise BadRequest("同名门户账号已存在，但关联学习账号不一致")
-            existing_must_change = bool(user_row.get("must_change_password"))
             portal_password = ""
-            if existing_must_change and supplied_password:
+            if supplied_password:
+                if user_row.get("auth_source") != "local":
+                    raise BadRequest("统一认证账号不能在门户重置初始密码")
                 conn.execute("DELETE FROM auth_sessions WHERE username = ?", [username])
                 conn.execute(
                     "UPDATE users SET password_hash = ?, password_salt = ?, password_iterations = ?, "
