@@ -1,4 +1,4 @@
-# AI_EDU 平台项目工作要点与问题总结
+# 工作要点
 
 > 日期：2026-12-27  
 > 代码分支：`refactor/runtime-polish`  
