@@ -47,6 +47,8 @@ class Settings:
     monitoring_prometheus_url: str
     monitoring_alertmanager_url: str
     monitoring_timeout_s: float
+    exam_auto_submit_enabled: bool
+    exam_auto_submit_poll_s: float
 
 
 def get_settings() -> Settings:
@@ -79,4 +81,6 @@ def get_settings() -> Settings:
         monitoring_prometheus_url=_env("AI_EDU_PROMETHEUS_URL", "http://prometheus:9090"),
         monitoring_alertmanager_url=_env("AI_EDU_ALERTMANAGER_URL", "http://alertmanager:9093"),
         monitoring_timeout_s=max(0.2, float(_env("AI_EDU_MONITORING_TIMEOUT_S", "2.0"))),
+        exam_auto_submit_enabled=_flag("AI_EDU_EXAM_AUTO_SUBMIT_ENABLED", True),
+        exam_auto_submit_poll_s=max(1.0, float(_env("AI_EDU_EXAM_AUTO_SUBMIT_POLL_S", "5"))),
     )

@@ -313,6 +313,8 @@ def test_exam_submit_and_assessment_verdict(live):
     code, text = _request(base + "/api/v1/exams", headers=alice)
     assert code == 200 and json.loads(text)["items"][0]["exam_id"] == "midterm-2026"
     code, text = _request(base + "/api/v1/exams/midterm-2026/questions", headers=alice)
+    assert code == 403
+    code, text = _request(base + "/api/v1/exams/midterm-2026/questions", headers=teacher)
     assert code == 200 and len(json.loads(text)["questions"]) == 2
 
     code, text = _request(
@@ -331,7 +333,21 @@ def test_exam_submit_and_assessment_verdict(live):
         base + f"/api/v1/exam-attempts/{attempt_id}/draft",
         method="PUT",
         headers=alice,
-        data={"answers": {"q1": "2"}},
+        data={"revision": attempt["revision"], "answers": {"q1": "2"}},
+    )
+    assert code == 200
+    saved = json.loads(text)
+    assert saved["answers"] == {"q1": "2"} and saved["revision"] == 1
+    code, text = _request(
+        base + f"/api/v1/exam-attempts/{attempt_id}/draft",
+        method="PUT",
+        headers=alice,
+        data={"revision": 0, "answers": {"q1": "", "q2": "SYN-ACK"}},
+    )
+    assert code == 409 and json.loads(text)["code"] == "draft_revision_conflict"
+    code, text = _request(
+        base + f"/api/v1/exam-attempts/{attempt_id}",
+        headers=alice,
     )
     assert code == 200 and json.loads(text)["answers"] == {"q1": "2"}
 
@@ -339,7 +355,7 @@ def test_exam_submit_and_assessment_verdict(live):
         base + f"/api/v1/exam-attempts/{attempt_id}/submit",
         method="POST",
         headers=alice,
-        data={"answers": {"q1": "2", "q2": "syn-ack"}},
+        data={"revision": saved["revision"], "answers": {"q1": "2", "q2": "syn-ack"}},
     )
     assert code == 200
     result = json.loads(text)
@@ -401,6 +417,83 @@ def test_exam_submit_and_assessment_verdict(live):
     code, text = _request(base + "/metrics")
     assert 'ai_edu_assessments_total{verdict="UNDETERMINED"}' in text
     assert 'ai_edu_exam_submissions_total{exam_id="midterm-2026"}' in text
+
+
+def test_exam_audience_supports_class_and_multiple_students(live):
+    base = live["base"]
+    teacher = live["sessions"]["teacher"]["headers"]
+    alice = live["sessions"]["alice"]["headers"]
+    bob = live["sessions"]["bob"]["headers"]
+    payload = {
+        "exam": {
+            "exam_id": "class-exam",
+            "title": "计科班考试",
+            "description": "",
+            "start_at": "2020-01-01T00:00:00Z",
+            "end_at": "2099-01-01T00:00:00Z",
+            "duration_minutes": 30,
+            "attempts_allowed": 1,
+            "result_policy": "immediate",
+            "shuffle_questions": False,
+            "published": True,
+            "audience_type": "class",
+            "class_name": "计科2301班",
+        },
+        "questions": [
+            {
+                "question_id": "class-q1",
+                "prompt": "1+1",
+                "question_type": "text",
+                "answer_key": "2",
+                "points": 100,
+                "options": [],
+            }
+        ],
+    }
+    code, text = _request(base + "/api/v1/exam-management", method="POST", headers=teacher, data=payload)
+    assert code == 200
+    created = json.loads(text)
+    assert created["audience_type"] == "class" and created["audience_label"] == "计科2301班"
+    assert created["target_accounts"] == ["alice"]
+    code, text = _request(base + "/api/v1/exam-management", headers=teacher)
+    assert code == 200
+    classes = json.loads(text)["audience"]["classes"]
+    assert {"class_name": "计科2301班", "count": 1} in classes
+
+    code, text = _request(base + "/api/v1/exams", headers=alice)
+    assert "class-exam" in {item["exam_id"] for item in json.loads(text)["items"]}
+    code, text = _request(base + "/api/v1/exams", headers=bob)
+    assert "class-exam" not in {item["exam_id"] for item in json.loads(text)["items"]}
+    code, _ = _request(base + "/api/v1/exams/class-exam/attempts", method="POST", headers=bob, data={})
+    assert code == 403
+    code, text = _request(base + "/api/v1/exams/class-exam/attempts", method="POST", headers=alice, data={})
+    assert code == 201
+
+    multi = {
+        "exam": {
+            **payload["exam"],
+            "exam_id": "multi-exam",
+            "title": "指定多人考试",
+            "audience_type": "accounts",
+            "class_name": None,
+            "accounts": ["bob", "alice", "bob"],
+        },
+        "questions": [
+            {
+                "question_id": "multi-q1",
+                "prompt": "2+2",
+                "question_type": "text",
+                "answer_key": "4",
+                "points": 100,
+                "options": [],
+            }
+        ],
+    }
+    code, text = _request(base + "/api/v1/exam-management", method="POST", headers=teacher, data=multi)
+    assert code == 200
+    created = json.loads(text)
+    assert created["target_accounts"] == ["alice", "bob"]
+    assert created["audience_label"] == "指定学生（2 人）"
 
 
 def test_overview_events_repos_and_assessment_list(live):
@@ -997,7 +1090,7 @@ def test_student_scope_teacher_access_and_permission_denials(live):
         base + f"/api/v1/exam-attempts/{attempt_id}/submit",
         method="POST",
         headers=ah,
-        data={"answers": {"q1": "2", "q2": "SYN-ACK"}},
+        data={"revision": attempt["revision"], "answers": {"q1": "2", "q2": "SYN-ACK"}},
     )
     assert code == 200
     result = json.loads(text)

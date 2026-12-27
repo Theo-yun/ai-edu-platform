@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **120 passed** |
+| 自动化测试 | `python -m pytest` | **124 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -95,6 +95,7 @@
 33. 用户班级归属选择器：用户管理接口返回带人数的现有班级；新建用户、编辑用户、实名开通统一改为“未分班 / 选择已有班级 / 新增班级”控件，新增班级时才显示名称输入框，避免手工输入造成班级名称分裂。静态资源增加 `20261227-class-picker` 查询版本，部署后浏览器无需依赖旧缓存。运行态已确认门户首页返回新版本标识且 `views.js` 包含班级选择器和新增班级输入；专项接口、Node 前端回归、Ruff 通过。
 34. 监控判定逻辑加固：blackbox HTTP 探针只接受 200，实测访问不存在路径的 `probe_success=0`；通用 `HttpProbeFailed` 排除 Gitea/grader，由专属规则负责，消除重复告警；`ContainerMemoryHigh` 在设置限额时按 90% 判断，未设限额时按单容器占用主机内存 25% 兜底；新增主机内存/CPU 饱和、监控目标离线和备份指标缺失四项规则；`ContainerDown` 覆盖 alert-relay/Loki/Promtail，并仅在 cAdvisor 正常时判断，避免 cAdvisor 故障造成连带误报；Grafana 可用率改为汇总 metrics 与 probe 目标，事件面板改称“本次启动新入库事件数”。WSL 备份到 `backups/opt14-monitoring-logic-20261227T163730Z`；`promtool` 与 blackbox 配置自检通过，热加载后 11/11 抓取目标正常、20/20 规则健康、0 条活动告警。
 35. 门户“系统状态”接入监控摘要：新增 `GET /api/v1/ops/monitoring`，由后端并行读取 Prometheus targets/rules/alerts/备份与主机指标以及 Alertmanager 就绪状态，映射为前端安全结构；所有调用 2 秒超时且 fail-open，单个数据源故障不影响门户。前端新增“监控健康摘要”卡片组、活动告警表、Grafana 入口及降级提示，管理员页面不再只显示数据库侧队列。静态资源版本更新为 `20261227-monitor-summary`。WSL 备份 `backups/opt15-frontend-monitor-20261227T164720Z`；真实接口返回 HTTP 200、targets=11/11、rules=20/20、firing=0、Alertmanager 正常，备份与 CPU/内存/磁盘指标均可用。
+36. 在线考试可靠性加固：① 新增独立 `ExamAutoSubmitWorker`，默认每 5 秒扫描并服务端结算过期答卷，不再依赖学生浏览器保持打开；② 考试支持全体、按班级、指定学生多选，学生只看到派给本人的考试；③ 旧 `/exams/{id}/questions` 仅教师/管理员可用，学生必须通过本人 attempt 获取题目；④ `exam_attempts` 增加 revision，草稿与提交使用乐观锁，冲突返回 HTTP 409；⑤ 教师统计排除教师练习、按学生去重并以每人最近一次正式提交计算汇总，逐题“作答”只统计真实非空答案。WSL 备份源码和 PostgreSQL 到 `backups/opt17-exam-hardening-20261227T172435Z`；迁移后原 `midterm-2026` 自动补齐 56 人名单，后台 worker 启动后结算 1 条历史过期答卷，真实统计返回 assigned=56 / participants=3 / not_started=53，逐题空答案不再计入作答人数。
 
 ## 5. 明确未覆盖或不可外推的边界
 

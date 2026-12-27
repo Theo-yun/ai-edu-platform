@@ -6,8 +6,10 @@ import pytest
 
 from packages.ai_edu.authz import Forbidden
 from packages.ai_edu.exams import (
+    DraftConflict,
     current_attempt,
     exam_results,
+    finalize_expired_attempts,
     get_attempt,
     management_exams,
     save_draft,
@@ -57,11 +59,22 @@ def test_start_resume_draft_and_idempotent_submit(db):
     again = start_attempt(db, "exam-1", ALICE)
     assert again["attempt_id"] == started["attempt_id"]
 
-    saved = save_draft(db, started["attempt_id"], ALICE, {"answers": {"q1": "2", "unknown": "ignored"}})
+    saved = save_draft(
+        db,
+        started["attempt_id"],
+        ALICE,
+        {"revision": started["revision"], "answers": {"q1": "2", "unknown": "ignored"}},
+    )
     assert saved["answers"] == {"q1": "2"} and saved["last_saved_at"]
+    assert saved["revision"] == 1
     assert current_attempt(db, "exam-1", ALICE)["attempt"]["answers"] == {"q1": "2"}
 
-    first = submit_attempt(db, started["attempt_id"], ALICE, {"answers": {"q2": "syn-ack"}})
+    first = submit_attempt(
+        db,
+        started["attempt_id"],
+        ALICE,
+        {"revision": saved["revision"], "answers": {"q2": "syn-ack"}},
+    )
     assert first["status"] == "submitted" and first["score"] == 100
     second = submit_attempt(db, started["attempt_id"], ALICE, {"answers": {"q1": "", "q2": ""}})
     assert second["score"] == 100 and second["submitted_at"] == first["submitted_at"]
@@ -79,7 +92,32 @@ def test_attempt_ownership_and_question_validation(db):
     with pytest.raises(Forbidden):
         save_draft(db, started["attempt_id"], BOB, {"answers": {"q1": "x"}})
     with pytest.raises(BadRequest, match="字符限制"):
-        save_draft(db, started["attempt_id"], ALICE, {"answers": {"q1": "x" * 5001}})
+        save_draft(
+            db,
+            started["attempt_id"],
+            ALICE,
+            {"revision": started["revision"], "answers": {"q1": "x" * 5001}},
+        )
+
+
+def test_concurrent_tabs_cannot_overwrite_newer_draft(db):
+    _seed_exam(db)
+    started = start_attempt(db, "exam-1", ALICE)
+    saved = save_draft(
+        db,
+        started["attempt_id"],
+        ALICE,
+        {"revision": 0, "answers": {"q1": "2"}},
+    )
+    with pytest.raises(DraftConflict, match="其他窗口"):
+        save_draft(
+            db,
+            started["attempt_id"],
+            ALICE,
+            {"revision": 0, "answers": {"q1": "", "q2": "SYN-ACK"}},
+        )
+    current = get_attempt(db, started["attempt_id"], ALICE)
+    assert current["answers"] == {"q1": "2"} and current["revision"] == saved["revision"] == 1
 
 
 def test_deadline_auto_submits_saved_draft(db):
@@ -95,10 +133,28 @@ def test_deadline_auto_submits_saved_draft(db):
     assert result["results"][1]["correct"] is False
 
 
+def test_background_worker_finalizes_expired_attempt_without_student_request(db):
+    _seed_exam(db)
+    started = start_attempt(db, "exam-1", ALICE)
+    db.execute(
+        "UPDATE exam_attempts SET answers = ?, deadline_at = ? WHERE attempt_id = ?",
+        ['{"q1":"2"}', "2000-01-01T00:00:00.000Z", started["attempt_id"]],
+    )
+    assert finalize_expired_attempts(db) == 1
+    row = db.query_one("SELECT status, submit_reason, score FROM exam_attempts WHERE attempt_id = ?", [started["attempt_id"]])
+    assert row == {"status": "submitted", "submit_reason": "deadline", "score": 40}
+    assert finalize_expired_attempts(db) == 0
+
+
 def test_after_deadline_result_policy_hides_until_exam_end(db):
     _seed_exam(db, result_policy="after_deadline")
     started = start_attempt(db, "exam-1", ALICE)
-    submitted = submit_attempt(db, started["attempt_id"], ALICE, {"answers": {"q1": "2", "q2": "SYN-ACK"}})
+    submitted = submit_attempt(
+        db,
+        started["attempt_id"],
+        ALICE,
+        {"revision": started["revision"], "answers": {"q1": "2", "q2": "SYN-ACK"}},
+    )
     assert submitted["status"] == "submitted" and submitted["score"] is None and submitted["results"] == []
     db.execute("UPDATE exams SET end_at = ? WHERE exam_id = 'exam-1'", ["2000-01-01T00:00:00Z"])
     revealed = get_attempt(db, started["attempt_id"], ALICE)
@@ -136,10 +192,18 @@ def test_choice_multiple_and_code_question_types(db):
         db,
         attempt["attempt_id"],
         ALICE,
-        {"answers": {"q3": "b", "q4": "C,A", "q5": "return x + 1   \n"}},
+        {
+            "revision": attempt["revision"],
+            "answers": {"q3": "b", "q4": "C,A", "q5": "return x + 1   \n"},
+        },
     )
     assert saved["answers"]["q3"] == "B" and saved["answers"]["q4"] == "A,C"
-    result = submit_attempt(db, attempt["attempt_id"], ALICE, {"answers": {}})
+    result = submit_attempt(
+        db,
+        attempt["attempt_id"],
+        ALICE,
+        {"revision": saved["revision"], "answers": {}},
+    )
     by_id = {item["question_id"]: item for item in result["results"]}
     assert by_id["q3"]["correct"] and by_id["q4"]["correct"] and by_id["q5"]["correct"]
 
@@ -174,7 +238,12 @@ def test_teacher_management_and_result_analytics(db):
     assert management_exams(db)[0]["questions"][0]["answer_key"] == "B"
 
     attempt = start_attempt(db, "new-exam", ALICE)
-    submit_attempt(db, attempt["attempt_id"], ALICE, {"answers": {"new-q1": "B"}})
+    submit_attempt(
+        db,
+        attempt["attempt_id"],
+        ALICE,
+        {"revision": attempt["revision"], "answers": {"new-q1": "B"}},
+    )
     analytics = exam_results(db, "new-exam")
     assert analytics["summary"]["submitted"] == 1
     assert analytics["summary"]["highest_score"] == 100 and analytics["summary"]["pass_rate"] == 100.0
@@ -183,6 +252,37 @@ def test_teacher_management_and_result_analytics(db):
 
     with pytest.raises(BadRequest, match="已有作答记录"):
         save_exam_management(db, payload)
+
+
+def test_result_analytics_counts_students_not_attempts_and_only_real_answers(db):
+    _seed_exam(db, attempts_allowed=3)
+    first = start_attempt(db, "exam-1", ALICE)
+    submit_attempt(db, first["attempt_id"], ALICE, {"revision": first["revision"], "answers": {"q1": "2"}})
+    second = start_attempt(db, "exam-1", ALICE)
+    submit_attempt(
+        db,
+        second["attempt_id"],
+        ALICE,
+        {"revision": second["revision"], "answers": {"q1": "", "q2": "SYN-ACK"}},
+    )
+    practice = start_attempt(db, "exam-1", {"username": "teacher", "role": "teacher"})
+    submit_attempt(
+        db,
+        practice["attempt_id"],
+        {"username": "teacher", "role": "teacher"},
+        {"revision": practice["revision"], "answers": {"q1": "2", "q2": "SYN-ACK"}},
+    )
+    analytics = exam_results(db, "exam-1")
+    summary = analytics["summary"]
+    assert summary["submitted"] == 1
+    assert summary["submitted_attempts"] == 2
+    assert summary["average_score"] == 60.0
+    assert summary["highest_score"] == 60
+    assert summary["score_basis"] == "latest_submitted_attempt_per_student"
+    assert [record["username"] for record in analytics["records"]] == ["alice", "alice"]
+    by_id = {item["question_id"]: item for item in analytics["per_question"]}
+    assert by_id["q1"]["answered"] == 1 and by_id["q1"]["correct_rate"] == 100.0
+    assert by_id["q2"]["answered"] == 1 and by_id["q2"]["correct_rate"] == 100.0
 
 
 def test_management_rejects_invalid_choice_answer(db):

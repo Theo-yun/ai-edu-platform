@@ -78,6 +78,8 @@ from .auto_assess import AssessmentWorker, schedule_assessment
 from .config import get_settings
 from .db import Database
 from .exams import (
+    DraftConflict,
+    ExamAutoSubmitWorker,
     current_attempt,
     exam_results,
     get_attempt,
@@ -248,10 +250,13 @@ class AppServer(ThreadingHTTPServer):
         self.adapter_factory = adapter_factory
         self.started_at = time.time()
         self.assessment_worker: AssessmentWorker | None = None
+        self.exam_auto_submit_worker: ExamAutoSubmitWorker | None = None
 
     def server_close(self) -> None:
         if self.assessment_worker is not None:
             self.assessment_worker.stop()
+        if self.exam_auto_submit_worker is not None:
+            self.exam_auto_submit_worker.stop()
         super().server_close()
 
 
@@ -439,6 +444,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(405, {"error": "method not allowed"})
                 return
             self._json(404, {"error": "not found"})
+        except DraftConflict as exc:
+            status = 409
+            self._json(409, {"error": str(exc), "code": "draft_revision_conflict"})
         except BadRequest as exc:
             status = 400
             self._json(400, {"error": str(exc)})
@@ -974,6 +982,8 @@ class Handler(BaseHTTPRequestHandler):
         return 200
 
     def handle_exam_questions(self, exam_id: str, query) -> int:
+        if self.current_user["role"] == "student":
+            raise Forbidden("正式考试题目只能通过已开始的作答记录获取")
         self._json(200, {"exam_id": exam_id, "questions": get_exam_questions(self.db, exam_id)})
         return 200
 
@@ -1056,7 +1066,13 @@ class Handler(BaseHTTPRequestHandler):
         return 201
 
     def handle_exam_management_list(self, query) -> int:
-        self._json(200, {"items": management_exams(self.db)})
+        self._json(
+            200,
+            {
+                "items": management_exams(self.db),
+                "audience": assignment_audience(self.db),
+            },
+        )
         return 200
 
     def handle_exam_management_save(self, query) -> int:
@@ -1198,6 +1214,12 @@ def create_server(
     if settings.assessment_worker_enabled and settings.grader_service_url:
         server.assessment_worker = AssessmentWorker(database, settings)
         server.assessment_worker.start()
+    if settings.exam_auto_submit_enabled:
+        server.exam_auto_submit_worker = ExamAutoSubmitWorker(
+            database,
+            poll_seconds=settings.exam_auto_submit_poll_s,
+        )
+        server.exam_auto_submit_worker.start()
     return server
 
 

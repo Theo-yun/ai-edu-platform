@@ -138,8 +138,17 @@ SQLITE_DDL = [
         result_policy TEXT NOT NULL DEFAULT 'immediate',
         shuffle_questions INTEGER NOT NULL DEFAULT 0,
         published INTEGER NOT NULL DEFAULT 1,
+        audience_type TEXT NOT NULL DEFAULT 'all',
+        class_name TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
+    )
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS exam_targets (
+        exam_id TEXT NOT NULL,
+        account TEXT NOT NULL,
+        PRIMARY KEY (exam_id, account)
     )
     """,
     """
@@ -160,6 +169,8 @@ SQLITE_DDL = [
         score INTEGER,
         max_score INTEGER,
         results TEXT,
+        revision INTEGER NOT NULL DEFAULT 0,
+        is_practice INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         UNIQUE (exam_id, username, attempt_no)
@@ -242,6 +253,7 @@ COMMON_INDEXES = [
     "CREATE INDEX IF NOT EXISTS idx_assessment_jobs_claim ON assessment_jobs(status, available_at, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_assignments_due ON assignments(published, due_at)",
     "CREATE INDEX IF NOT EXISTS idx_assignment_targets_account ON assignment_targets(account)",
+    "CREATE INDEX IF NOT EXISTS idx_exam_targets_account ON exam_targets(account)",
 ]
 
 POSTGRES_DDL = [
@@ -469,6 +481,41 @@ class Database:
                 conn.execute("ALTER TABLE assignments ADD COLUMN audience_type TEXT NOT NULL DEFAULT 'all'")
             if "class_name" not in assignment_columns:
                 conn.execute("ALTER TABLE assignments ADD COLUMN class_name TEXT")
+            if is_postgres:
+                exam_columns = {
+                    row["column_name"]
+                    for row in conn.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = ?",
+                        ["exams"],
+                    ).fetchall()
+                }
+                attempt_columns = {
+                    row["column_name"]
+                    for row in conn.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = ?",
+                        ["exam_attempts"],
+                    ).fetchall()
+                }
+            else:
+                exam_columns = {row["name"] for row in conn.execute("PRAGMA table_info(exams)").fetchall()}
+                attempt_columns = {
+                    row["name"] for row in conn.execute("PRAGMA table_info(exam_attempts)").fetchall()
+                }
+            if "audience_type" not in exam_columns:
+                conn.execute("ALTER TABLE exams ADD COLUMN audience_type TEXT NOT NULL DEFAULT 'all'")
+            if "class_name" not in exam_columns:
+                conn.execute("ALTER TABLE exams ADD COLUMN class_name TEXT")
+            if "revision" not in attempt_columns:
+                conn.execute("ALTER TABLE exam_attempts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
+            if "is_practice" not in attempt_columns:
+                conn.execute("ALTER TABLE exam_attempts ADD COLUMN is_practice INTEGER NOT NULL DEFAULT 0")
+                conn.execute(
+                    "UPDATE exam_attempts SET is_practice = 1 WHERE username IN ("
+                    "SELECT username FROM users WHERE role <> 'student'"
+                    ")"
+                )
             # 老版本作业没有独立对象名单，升级时按当时全体在读学生补齐，保持原统计口径。
             conn.execute(
                 "INSERT INTO assignment_targets (assignment_id, account) "
@@ -478,6 +525,13 @@ class Database:
                 "WHERE NOT EXISTS ("
                 "SELECT 1 FROM assignment_targets t WHERE t.assignment_id = a.assignment_id"
                 ")"
+            )
+            conn.execute(
+                "INSERT INTO exam_targets (exam_id, account) "
+                "SELECT e.exam_id, u.account FROM exams e "
+                "JOIN users u ON u.role = 'student' AND u.active = 1 "
+                "AND u.account IS NOT NULL AND u.account <> '' "
+                "WHERE NOT EXISTS (SELECT 1 FROM exam_targets t WHERE t.exam_id = e.exam_id)"
             )
             for stmt in COMMON_INDEXES:
                 conn.execute(stmt)

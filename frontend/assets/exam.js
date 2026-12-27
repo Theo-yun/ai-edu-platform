@@ -89,6 +89,35 @@
     return `<input id="${esc(id)}" type="text" class="answer-input" data-qid="${esc(qid)}" aria-labelledby="${esc(titleId)}" placeholder="输入答案后按 Enter 进入下一题" value="${esc(value || '')}" autocomplete="off" spellcheck="false">`;
   }
 
+  const NEW_CLASS_VALUE = '__new_class__';
+
+  function classOptionsHtml(classes, current) {
+    const entries = (classes || []).filter((item) => item && item.class_name);
+    const names = new Set(entries.map((item) => item.class_name));
+    const options = entries.map((item) => `<option value="${esc(item.class_name)}">${esc(item.class_name)}（${A.fmtNum(item.count || 0)} 人）</option>`);
+    if (current && !names.has(current)) {
+      options.unshift(`<option value="${esc(current)}">${esc(current)}（当前班级）</option>`);
+    }
+    return `<option value="">请选择班级</option>${options.join('')}`;
+  }
+
+  function bindClassPicker(select, newInput, current) {
+    if (!select || !newInput) return;
+    if (current) select.value = current;
+    const sync = () => {
+      newInput.hidden = select.value !== NEW_CLASS_VALUE;
+      newInput.required = select.value === NEW_CLASS_VALUE;
+    };
+    select.addEventListener('change', sync);
+    sync();
+  }
+
+  function pickedClass(select, newInput) {
+    if (!select) return '';
+    if (select.value === NEW_CLASS_VALUE) return (newInput && newInput.value || '').trim();
+    return (select.value || '').trim();
+  }
+
   A.views.exam = {
     async render(root, ctx) {
       const viewer = A.state.user || {};
@@ -144,7 +173,7 @@
           credentials: 'same-origin',
           keepalive: true,
           headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-CSRF-Token': A.state.csrf },
-          body: JSON.stringify({ answers: state.answers }),
+          body: JSON.stringify({ answers: state.answers, revision: state.revision }),
         }).catch(() => {});
       };
       window.addEventListener('pagehide', flushDraft);
@@ -358,11 +387,15 @@
           const snapshot = { ...state.answers };
           if (!silent) setSaveState('正在保存…');
           try {
-            const result = await A.api(`/api/v1/exam-attempts/${encodeURIComponent(state.attempt_id)}/draft`, { method: 'PUT', body: { answers: snapshot } });
+            const result = await A.api(`/api/v1/exam-attempts/${encodeURIComponent(state.attempt_id)}/draft`, {
+              method: 'PUT',
+              body: { answers: snapshot, revision: state.revision },
+            });
             if (result.status === 'submitted') {
               paintSubmitted(result);
               return true;
             }
+            state.revision = result.revision;
             savedRevision = Math.max(savedRevision, savingRev);
             if (revision === savingRev) setSaveState(`已保存 ${A.fmtTime(result.last_saved_at, false)}`);
             else scheduleSave();
@@ -391,7 +424,7 @@
             if (!state || state.status !== 'in_progress') return;
             const result = await A.api(`/api/v1/exam-attempts/${encodeURIComponent(state.attempt_id)}/submit`, {
               method: 'POST',
-              body: { answers: state.answers },
+              body: { answers: state.answers, revision: state.revision },
             });
             submitting = false;
             if (!disposed) paintSubmitted(result);
@@ -559,6 +592,7 @@
       let data = await A.api('/api/v1/exam-management');
       if (ctx.stale()) return;
       let items = data.items || [];
+      let audience = data.audience || { classes: [], students: [] };
       let questionSeq = 0;
 
       const statusText = (exam) => ({ active: '进行中', upcoming: '未开始', ended: '已结束' }[exam.availability] || '未知');
@@ -580,7 +614,7 @@
               <table class="data-table">
                 <thead><tr><th>考试</th><th>状态</th><th>考试窗口</th><th>题目 / 满分</th><th>作答</th><th class="col-actions">操作</th></tr></thead>
                 <tbody>${items.length ? items.map((exam) => `<tr>
-                  <td><strong>${esc(exam.title)}</strong><div class="cell-sub mono">${esc(exam.exam_id)} · ${exam.published ? '已发布' : '草稿'}</div></td>
+                  <td><strong>${esc(exam.title)}</strong><div class="cell-sub mono">${esc(exam.exam_id)} · ${exam.published ? '已发布' : '草稿'} · ${esc(exam.audience_label || '全体在读学生')}</div></td>
                   <td><span class="badge ${exam.availability === 'active' ? 'badge-pass' : exam.availability === 'upcoming' ? 'badge-undetermined' : 'badge-muted'}">${esc(statusText(exam))}</span></td>
                   <td class="small">${esc(A.fmtFull(exam.start_at))}<div class="cell-sub">至 ${esc(A.fmtFull(exam.end_at))}</div></td>
                   <td>${exam.question_count} 题<div class="cell-sub">${exam.max_score} 分 · ${exam.duration_minutes} 分钟</div></td>
@@ -610,7 +644,21 @@
           result_policy: 'immediate',
           shuffle_questions: false,
           published: true,
+          audience_type: 'all',
+          class_name: '',
+          target_accounts: [],
         };
+        const classes = audience.classes || [];
+        const students = audience.students || [];
+        const initialType = exam.audience_type || 'all';
+        const initialClass = exam.class_name || (classes[0] ? classes[0].class_name : '');
+        const selectedAccounts = new Set(initialType === 'accounts' ? (exam.target_accounts || []) : []);
+        const studentOptions = students.length
+          ? students.map((student) => `<label class="audience-student" data-search="${esc([student.account, student.display_name, student.student_no, student.class_name].filter(Boolean).join(' ').toLowerCase())}">
+              <input type="checkbox" data-exam-student value="${esc(student.account)}" ${selectedAccounts.has(student.account) ? 'checked' : ''}>
+              <span><strong>${esc(student.display_name || student.account)}</strong><small>${esc(student.account)}${student.student_no ? ` · ${esc(student.student_no)}` : ''} · ${esc(student.class_name || '未分班')}</small></span>
+            </label>`).join('')
+          : '<div class="audience-empty">暂无在读学生，请先开通学生账号并设置班级。</div>';
         let drafts = existing && existing.questions.length
           ? existing.questions.map((q) => ({ ...q, optionsText: optionLines(q.options) }))
           : [{ question_id: '', prompt: '', question_type: 'text', optionsText: '', answer_key: '', points: 10 }];
@@ -627,6 +675,31 @@
               <div class="form-field"><label for="ex-policy">成绩公布策略</label><select id="ex-policy" class="select-input"><option value="immediate" ${exam.result_policy === 'immediate' ? 'selected' : ''}>提交后立即公布</option><option value="after_deadline" ${exam.result_policy === 'after_deadline' ? 'selected' : ''}>考试截止后公布</option><option value="never" ${exam.result_policy === 'never' ? 'selected' : ''}>由教师统一发布</option></select></div>
               <div class="form-field"><label for="ex-desc">考试说明</label><input id="ex-desc" value="${esc(exam.description || '')}" placeholder="可选说明"></div>
             </div>
+            <div class="form-field">
+              <label for="ex-audience">应考对象 *</label>
+              <select id="ex-audience">
+                <option value="all" ${initialType === 'all' ? 'selected' : ''}>全体在读学生</option>
+                <option value="class" ${initialType === 'class' ? 'selected' : ''}>按班级发布</option>
+                <option value="accounts" ${initialType === 'accounts' ? 'selected' : ''}>指定学生（可多选）</option>
+              </select>
+            </div>
+            <div class="form-field" id="ex-class-wrap" ${initialType === 'class' ? '' : 'hidden'}>
+              <label for="ex-class">选择班级 *</label>
+              <select id="ex-class">${classOptionsHtml(classes, initialClass)}</select>
+              <input id="ex-class-new" class="class-new-input" type="text" placeholder="输入新班级名称，例如 计科2302班" hidden>
+            </div>
+            <div class="form-field" id="ex-accounts-wrap" ${initialType === 'accounts' ? '' : 'hidden'}>
+              <label>选择应考学生 *</label>
+              <div class="audience-picker">
+                <div class="audience-tools">
+                  <input id="ex-student-search" type="search" placeholder="搜索姓名、账号、学号或班级">
+                  <button class="btn btn-ghost btn-sm" id="ex-select-visible" type="button">全选当前</button>
+                  <button class="btn btn-ghost btn-sm" id="ex-clear-visible" type="button">取消当前</button>
+                  <span class="audience-count" id="ex-selected-count">已选 ${selectedAccounts.size} 人</span>
+                </div>
+                <div class="audience-students" id="ex-students">${studentOptions}</div>
+              </div>
+            </div>
             <div class="toolbar"><label class="field-inline"><input id="ex-published" type="checkbox" ${exam.published ? 'checked' : ''}>发布给学生</label><label class="field-inline"><input id="ex-shuffle" type="checkbox" ${exam.shuffle_questions ? 'checked' : ''}>题目乱序</label></div>
             <h4 class="sub-title">题目列表</h4>
             <div id="eq-drafts" class="exam-drafts"></div>
@@ -636,6 +709,47 @@
           </form>`, { className: 'modal-wide' });
         const host = document.getElementById('exam-editor-form');
         const list = host.querySelector('#eq-drafts');
+        const audienceSelect = host.querySelector('#ex-audience');
+        const classWrap = host.querySelector('#ex-class-wrap');
+        const accountsWrap = host.querySelector('#ex-accounts-wrap');
+        const classSelect = host.querySelector('#ex-class');
+        const classNew = host.querySelector('#ex-class-new');
+        const studentBox = host.querySelector('#ex-students');
+        const studentSearch = host.querySelector('#ex-student-search');
+        const selectedCount = host.querySelector('#ex-selected-count');
+        const studentBoxes = () => Array.from(studentBox ? studentBox.querySelectorAll('input[data-exam-student]') : []);
+        const syncAudience = () => {
+          classWrap.hidden = audienceSelect.value !== 'class';
+          accountsWrap.hidden = audienceSelect.value !== 'accounts';
+        };
+        const syncSelected = () => {
+          if (selectedCount) selectedCount.textContent = `已选 ${studentBoxes().filter((box) => box.checked).length} 人`;
+        };
+        bindClassPicker(classSelect, classNew, initialClass);
+        audienceSelect.addEventListener('change', syncAudience);
+        if (studentSearch) studentSearch.addEventListener('input', () => {
+          const keyword = studentSearch.value.trim().toLowerCase();
+          Array.from(studentBox.querySelectorAll('.audience-student')).forEach((row) => {
+            row.hidden = !!keyword && !row.dataset.search.includes(keyword);
+          });
+        });
+        if (studentBox) studentBox.addEventListener('change', syncSelected);
+        host.querySelector('#ex-select-visible').addEventListener('click', () => {
+          studentBoxes().forEach((box) => {
+            const row = box.closest('.audience-student');
+            if (row && !row.hidden) box.checked = true;
+          });
+          syncSelected();
+        });
+        host.querySelector('#ex-clear-visible').addEventListener('click', () => {
+          studentBoxes().forEach((box) => {
+            const row = box.closest('.audience-student');
+            if (row && !row.hidden) box.checked = false;
+          });
+          syncSelected();
+        });
+        syncAudience();
+        syncSelected();
         const paintDrafts = () => {
           list.innerHTML = drafts.map((q, index) => {
             const type = q.question_type || 'text';
@@ -687,6 +801,11 @@
             return new Date(value).toISOString();
           };
           try {
+            const audienceType = audienceSelect.value;
+            const className = pickedClass(classSelect, classNew);
+            const targetAccounts = studentBoxes().filter((box) => box.checked).map((box) => box.value);
+            if (audienceType === 'class' && !className) throw new Error('请选择应考班级');
+            if (audienceType === 'accounts' && !targetAccounts.length) throw new Error('请至少勾选一名应考学生');
             const payloadExam = {
               exam_id: exam.exam_id,
               title: host.querySelector('#ex-title').value.trim(),
@@ -698,6 +817,9 @@
               result_policy: host.querySelector('#ex-policy').value,
               published: host.querySelector('#ex-published').checked,
               shuffle_questions: host.querySelector('#ex-shuffle').checked,
+              audience_type: audienceType,
+              class_name: audienceType === 'class' ? className : null,
+              accounts: audienceType === 'accounts' ? targetAccounts : [],
             };
             const questions = drafts.map((q, index) => ({
               question_id: `${exam.exam_id}-q${index + 1}`,
@@ -714,6 +836,7 @@
             A.toast('考试已保存');
             data = await A.api('/api/v1/exam-management');
             items = data.items || [];
+            audience = data.audience || audience;
             paint();
           } catch (err) {
             errBox.hidden = false;
@@ -731,12 +854,12 @@
           const exam = result.exam || {};
           A.modal.open(`
             <div class="modal-form">
-              <div class="modal-form-head"><span class="card-icon">${icon('activity')}</span><div><h3>${esc(exam.title || examId)} · 成绩统计</h3><p class="muted small">实时统计自正式作答记录，不包含旧压测随机学号。</p></div></div>
+              <div class="modal-form-head"><span class="card-icon">${icon('activity')}</span><div><h3>${esc(exam.title || examId)} · 成绩统计</h3><p class="muted small">只统计正式应考记录，不包含教师练习；每名学生按最近一次已提交作答计算汇总成绩。</p></div></div>
               <div class="stat-strip">
-                ${miniStat('提交人数', A.fmtNum(summary.submitted), 'blue', `进行中 ${summary.in_progress || 0}`)}
+                ${miniStat('已提交人数', A.fmtNum(summary.submitted), 'blue', `应考 ${summary.assigned || 0} · 进行中 ${summary.in_progress || 0}`)}
                 ${miniStat('平均分', summary.average_score ?? '—', 'teal', `最高 ${summary.highest_score ?? '—'} / 最低 ${summary.lowest_score ?? '—'}`)}
                 ${miniStat('及格率', summary.pass_rate === null || summary.pass_rate === undefined ? '—' : `${summary.pass_rate}%`, 'green', '按总分的 60%')}
-                ${miniStat('满分', A.fmtNum(exam.max_score), 'violet', `${exam.question_count} 道题`)}
+                ${miniStat('提交人次', A.fmtNum(summary.submitted_attempts || 0), 'violet', `未开始 ${summary.not_started || 0} · ${exam.question_count} 道题`)}
               </div>
               <h4 class="sub-title">逐题正确率</h4>
               <div class="table-wrap"><table class="mini-table"><thead><tr><th>题目</th><th>题型</th><th>作答</th><th>正确</th><th>正确率</th></tr></thead><tbody>
