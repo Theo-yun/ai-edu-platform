@@ -10,18 +10,28 @@ from packages.ai_edu.db import POSTGRES_EVENT_GUARDS, Database
 class _FakeCursor:
     rowcount = 1
 
+    def __init__(self, conn):
+        self.conn = conn
+
+
+    def execute(self, sql, params=()):
+        self.conn.calls.append((sql, params))
+        return self
+
+    def executemany(self, sql, seq):
+        self.conn.calls.append((sql, list(seq)))
+        return self
+
 
 class _FakeConn:
     def __init__(self):
         self.calls: list[tuple[str, object]] = []
 
-    def execute(self, sql, params=()):
-        self.calls.append((sql, params))
-        return _FakeCursor()
+    def cursor(self):
+        return _FakeCursor(self)
 
-    def executemany(self, sql, seq):
-        self.calls.append((sql, list(seq)))
-        return _FakeCursor()
+    def execute(self, sql, params=()):
+        return self.cursor().execute(sql, params)
 
 
 def test_postgres_connect_proxy_translates_placeholders():
@@ -32,6 +42,7 @@ def test_postgres_connect_proxy_translates_placeholders():
     proxy.executemany("INSERT INTO events (a, b) VALUES (?, ?)", [(1, 2)])
     assert fake.calls[0][0] == "INSERT INTO signals (a, b, c) VALUES (%s, %s, %s)"
     assert fake.calls[1][0] == "INSERT INTO events (a, b) VALUES (%s, %s)"
+    assert not hasattr(fake, "executemany")
 
 
 def test_sqlite_connect_proxy_keeps_qmark():

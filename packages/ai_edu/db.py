@@ -333,7 +333,10 @@ class _ConnectionProxy:
         return self._conn.execute(self._translate(sql), params)
 
     def executemany(self, sql: str, seq: Iterable[Iterable[Any]]):
-        return self._conn.executemany(self._translate(sql), seq)
+        # psycopg3 的 executemany 在 cursor 上，SQLite 连接也兼容 cursor().executemany。
+        cursor = self._conn.cursor()
+        cursor.executemany(self._translate(sql), seq)
+        return cursor
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._conn, name)
