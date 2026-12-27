@@ -63,6 +63,11 @@ SQLITE_DDL = [
         repo TEXT,
         commit_sha TEXT,
         verdict TEXT NOT NULL,
+        auto_verdict TEXT,
+        review_verdict TEXT,
+        review_note TEXT,
+        reviewed_by TEXT,
+        reviewed_at TEXT,
         reasons TEXT NOT NULL,
         detail TEXT NOT NULL,
         created_at TEXT NOT NULL
@@ -516,6 +521,25 @@ class Database:
                 conn.execute("ALTER TABLE exams ADD COLUMN pass_percent INTEGER NOT NULL DEFAULT 60")
             if "score_policy" not in exam_columns:
                 conn.execute("ALTER TABLE exams ADD COLUMN score_policy TEXT NOT NULL DEFAULT 'latest'")
+            if is_postgres:
+                grade_columns = {
+                    row["column_name"]
+                    for row in conn.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = ?",
+                        ["grade_results"],
+                    ).fetchall()
+                }
+            else:
+                grade_columns = {
+                    row["name"] for row in conn.execute("PRAGMA table_info(grade_results)").fetchall()
+                }
+            if "auto_verdict" not in grade_columns:
+                conn.execute("ALTER TABLE grade_results ADD COLUMN auto_verdict TEXT")
+                conn.execute("UPDATE grade_results SET auto_verdict = verdict")
+            for column in ("review_verdict", "review_note", "reviewed_by", "reviewed_at"):
+                if column not in grade_columns:
+                    conn.execute(f"ALTER TABLE grade_results ADD COLUMN {column} TEXT")
             if "revision" not in attempt_columns:
                 conn.execute("ALTER TABLE exam_attempts ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
             if "is_practice" not in attempt_columns:

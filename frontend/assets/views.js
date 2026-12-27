@@ -414,7 +414,7 @@
       root.querySelectorAll('[data-as-open]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const item = recentAssess[Number(btn.dataset.asOpen)];
-          if (item) openAssessmentDrawer(item);
+          if (item) openAssessmentDrawer(item, A.can('assessments.write'), () => A.reload({ preserveScroll: true }));
         });
       });
     },
@@ -675,7 +675,7 @@
       root.querySelectorAll('[data-as-open]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const item = recentAssess[Number(btn.dataset.asOpen)];
-          if (item) openAssessmentDrawer(item);
+          if (item) openAssessmentDrawer(item, A.can('assessments.write'), () => A.reload({ preserveScroll: true }));
         });
       });
     },
@@ -1489,7 +1489,7 @@
       root.querySelectorAll('[data-as-open]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const item = assessments[Number(btn.dataset.asOpen)];
-          if (item) openAssessmentDrawer(item);
+          if (item) openAssessmentDrawer(item, A.can('assessments.write'), () => A.reload({ preserveScroll: true }));
         });
       });
     },
@@ -1534,13 +1534,48 @@
     ] };
   }
 
-  function openAssessmentDrawer(a) {
+  function openAssessmentReview(a, onDone) {
+    A.modal.open(`
+      <form id="assessment-review-form" class="modal-form" autocomplete="off" novalidate>
+        <div class="modal-form-head">
+          <span class="card-icon">${icon('shield')}</span>
+          <div><h3>人工复核确认</h3><p class="muted small">自动结论为“待确认”。请查看检查原因和两次运行明细后给出人工结论；原自动证据会保留。</p></div>
+        </div>
+        <div class="readonly-note"><span><strong>测评编号：</strong><code>${esc(a.assessment_id)}</code><br><strong>待确认原因：</strong>${esc((a.reasons || []).join('、') || 'missing_failure_signature')}</span></div>
+        <div class="form-field" style="margin-top:12px"><label for="ar-verdict">人工结论 *</label><select id="ar-verdict"><option value="PASS">通过 PASS</option><option value="FAIL">未通过 FAIL</option></select></div>
+        <div class="form-field"><label for="ar-note">复核说明 *</label><textarea id="ar-note" class="answer-input" rows="4" placeholder="说明检查结果、判断依据以及为何确认通过或不通过"></textarea></div>
+        <div id="ar-error" class="auth-error" hidden></div>
+        <div class="confirm-actions"><button class="btn btn-ghost" type="button" data-modal-close>取消</button><button class="btn btn-primary" id="ar-submit" type="submit">确认人工结论</button></div>
+      </form>`, { className: 'modal-md' });
+    const form = document.getElementById('assessment-review-form');
+    const err = document.getElementById('ar-error');
+    form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const verdict = document.getElementById('ar-verdict').value;
+      const note = document.getElementById('ar-note').value.trim();
+      if (note.length < 2) { err.hidden = false; err.textContent = '请填写至少 2 个字符的复核说明'; return; }
+      const submit = document.getElementById('ar-submit');
+      submit.disabled = true; submit.textContent = '正在确认…'; err.hidden = true;
+      try {
+        await A.api(`/api/v1/assessments/${encodeURIComponent(a.assessment_id)}/review`, { method: 'POST', body: { verdict, note } });
+        A.modal.close();
+        A.toast(`人工复核已确认：${A.verdictLabel(verdict)}`);
+        if (onDone) await onDone();
+      } catch (error) {
+        err.hidden = false; err.textContent = error.message || '确认失败';
+        submit.disabled = false; submit.textContent = '确认人工结论';
+      }
+    });
+  }
+
+  function openAssessmentDrawer(a, canWrite = false, onDone = null) {
     const detail = a.detail || {};
     const inner = detail.detail || {};
     const runs = Array.isArray(inner.runs) ? inner.runs : [];
     const meta = metaGrid([
       { label: '结论', html: A.verdictBadge(a.verdict) },
-      { label: '人工复核', html: detail.manual_review ? '<span class="tag tag-amber">需要人工复核</span>' : '<span class="tag tag-green">无需复核</span>' },
+      { label: '自动结论', html: a.auto_verdict ? A.verdictBadge(a.auto_verdict) : '—' },
+      { label: '人工复核', html: a.manual_confirmed ? `<span class="tag tag-green">已人工确认</span><div class="cell-sub">${esc((a.review || {}).reviewed_by || '')} · ${esc(A.fmtFull((a.review || {}).reviewed_at))}</div>` : detail.manual_review ? '<span class="tag tag-amber">需要人工复核</span>' : '<span class="tag tag-green">无需复核</span>' },
       { label: '账号', html: a.account ? entityAccount(a.account, null, { sub: false }) : '—' },
       { label: '仓库', html: a.repo ? entityRepo(a.repo, { external: false }) : '—' },
       { label: '作业', html: esc(a.assignment || '—') },
@@ -1549,6 +1584,7 @@
       { label: '时间', html: esc(A.fmtFull(a.created_at)) },
     ]);
     const actions = `<div class="drawer-actions">
+      ${canWrite && a.verdict === 'UNDETERMINED' && !a.manual_confirmed ? `<button class="btn btn-primary btn-sm" id="asm-review" type="button">${icon('check')}人工确认</button>` : ''}
       ${a.account ? `<a class="btn btn-soft btn-sm" href="${esc(accountHash(a.account))}">${icon('user')}查看账号</a>` : ''}
       ${a.repo ? `<a class="btn btn-soft btn-sm" href="${esc(repoHash(a.repo))}">${icon('repo')}查看仓库</a>` : ''}
       <a class="btn btn-ghost btn-sm" href="#/assessments?verdict=${encodeURIComponent(a.verdict)}">${icon('shield')}同结论测评</a>
@@ -1562,7 +1598,10 @@
           <tbody>${runs.map((r, i) => `<tr><td class="mono muted">${i + 1}</td><td>${runStatusTag(r.status)}</td><td class="mono">${esc(r.exit_code === null || r.exit_code === undefined ? '—' : (r.exit_code === 0 ? '正常' : '异常'))}</td><td class="mono">${r.duration_ms ? esc(r.duration_ms) + ' ms' : '—'}</td></tr>`).join('')}</tbody>
         </table></div>`
       : '';
-    A.drawer.open({ eyebrow: '测评结果', title: a.assignment || a.assessment_id, metaHtml: meta, bodyHtml: actions + reasons + runsHtml });
+    const reviewNote = a.manual_confirmed ? `<h4 class="drawer-h4">人工复核说明</h4><div class="readonly-note"><span>${esc((a.review || {}).note || '')}</span></div>` : '';
+    A.drawer.open({ eyebrow: '测评结果', title: a.assignment || a.assessment_id, metaHtml: meta, bodyHtml: actions + reviewNote + reasons + runsHtml });
+    const reviewBtn = document.getElementById('asm-review');
+    if (reviewBtn) reviewBtn.addEventListener('click', () => openAssessmentReview(a, onDone));
   }
 
   views.assessments = {
@@ -1717,9 +1756,9 @@
             <td>${a.account ? entityAccount(a.account, amap, { sub: false }) : '—'}</td>
             <td>${esc(a.assignment || '—')}<div class="cell-sub">${a.repo ? entityRepo(a.repo) : '—'}</div></td>
             <td>${A.verdictBadge(a.verdict)}</td>
-            <td>${a.detail && a.detail.manual_review ? '<span class="tag tag-amber">需要复核</span>' : '<span class="tag tag-muted">无需复核</span>'}</td>
+            <td>${a.manual_confirmed ? `<span class="tag tag-green">已人工确认</span><div class="cell-sub">${esc((a.review || {}).reviewed_by || '')}</div>` : a.manual_review ? '<span class="tag tag-amber">需要复核</span>' : '<span class="tag tag-muted">无需复核</span>'}</td>
             <td class="cell-ellipsis muted" title="${esc((a.reasons || []).join(', '))}">${esc((a.reasons || []).join(', ') || '—')}</td>
-            <td class="nowrap"><button class="btn btn-soft btn-sm" data-as="${esc(a.assessment_id)}" type="button">查看</button></td>
+            <td class="nowrap"><button class="btn ${canWrite && a.verdict === 'UNDETERMINED' && !a.manual_confirmed ? 'btn-primary' : 'btn-soft'} btn-sm" data-as="${esc(a.assessment_id)}" type="button">${canWrite && a.verdict === 'UNDETERMINED' && !a.manual_confirmed ? '复核' : '查看'}</button></td>
           </tr>`).join('');
       };
 
@@ -1737,7 +1776,7 @@
           <button class="btn btn-ghost btn-sm btn-block" id="demo-detail" type="button">查看详细结果</button>
         </div>`;
         const detailBtn = demoBox.querySelector('#demo-detail');
-        if (detailBtn) detailBtn.addEventListener('click', () => openAssessmentDrawer(created));
+        if (detailBtn) detailBtn.addEventListener('click', () => openAssessmentDrawer(created, canWrite, reloadItems));
       };
 
       paintChips();
@@ -1819,7 +1858,7 @@
         const btn = e.target.closest('[data-as]');
         if (!btn) return;
         const found = items.find((a) => a.assessment_id === btn.dataset.as);
-        if (found) openAssessmentDrawer(found);
+        if (found) openAssessmentDrawer(found, canWrite, reloadItems);
       });
     },
   };

@@ -116,6 +116,7 @@ def record_assessment(db: Database, payload: dict[str, Any]) -> dict[str, Any]:
         "repo": payload.get("repo"),
         "commit_sha": payload.get("commit_sha"),
         "verdict": verdict.verdict,
+        "auto_verdict": verdict.verdict,
         "reasons": json.dumps(verdict.reasons, ensure_ascii=False),
         "detail": json.dumps(verdict.to_dict(), ensure_ascii=False),
         "created_at": utc_now(),
@@ -129,6 +130,12 @@ def record_assessment(db: Database, payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _assessment_from_row(row: dict[str, Any]) -> dict[str, Any]:
+    auto_verdict = row.get("auto_verdict") or row["verdict"]
+    detail = json.loads(row["detail"])
+    confirmed = bool(row.get("review_verdict"))
+    detail["manual_review"] = bool(detail.get("manual_review")) and not confirmed
+    detail["original_verdict"] = auto_verdict
+    detail["manual_confirmed"] = confirmed
     return {
         "assessment_id": row["assessment_id"],
         "account": row["account"],
@@ -136,8 +143,19 @@ def _assessment_from_row(row: dict[str, Any]) -> dict[str, Any]:
         "repo": row["repo"],
         "commit_sha": row["commit_sha"],
         "verdict": row["verdict"],
+        "auto_verdict": auto_verdict,
+        "manual_review": bool(detail.get("manual_review")),
+        "manual_confirmed": confirmed,
+        "review": {
+            "verdict": row.get("review_verdict"),
+            "note": row.get("review_note"),
+            "reviewed_by": row.get("reviewed_by"),
+            "reviewed_at": row.get("reviewed_at"),
+        }
+        if confirmed
+        else None,
         "reasons": json.loads(row["reasons"]),
-        "detail": json.loads(row["detail"]),
+        "detail": detail,
         "created_at": row["created_at"],
     }
 
@@ -147,6 +165,35 @@ def get_assessment(db: Database, assessment_id: str) -> dict[str, Any]:
     if not row:
         raise NotFound(f"assessment {assessment_id} not found")
     return _assessment_from_row(row)
+
+
+def review_assessment(
+    db: Database,
+    assessment_id: str,
+    payload: dict[str, Any],
+    *,
+    reviewed_by: str,
+) -> dict[str, Any]:
+    row = db.query_one("SELECT * FROM grade_results WHERE assessment_id = ?", [assessment_id])
+    if not row:
+        raise NotFound(f"assessment {assessment_id} not found")
+    auto_verdict = str(row.get("auto_verdict") or row.get("verdict") or "")
+    if auto_verdict != "UNDETERMINED":
+        raise BadRequest("只有自动结论为待确认的测评才需要人工复核")
+    verdict = str(payload.get("verdict") or "").strip().upper()
+    if verdict not in {"PASS", "FAIL"}:
+        raise BadRequest("人工结论仅支持 PASS 或 FAIL")
+    note = str(payload.get("note") or "").strip()
+    if len(note) < 2 or len(note) > 1000:
+        raise BadRequest("人工复核说明必填，长度需在 2-1000 字符之间")
+    reviewed_at = utc_now()
+    db.execute(
+        "UPDATE grade_results SET auto_verdict = COALESCE(auto_verdict, verdict), verdict = ?, "
+        "review_verdict = ?, review_note = ?, reviewed_by = ?, reviewed_at = ? "
+        "WHERE assessment_id = ? AND COALESCE(auto_verdict, verdict) = 'UNDETERMINED'",
+        [verdict, verdict, note, reviewed_by, reviewed_at, assessment_id],
+    )
+    return get_assessment(db, assessment_id)
 
 
 def list_assessments(

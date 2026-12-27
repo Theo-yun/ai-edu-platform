@@ -307,7 +307,7 @@ def test_webhook_to_signal_end_to_end(live):
 
 
 def test_exam_submit_and_assessment_verdict(live):
-    base = live["base"]
+    base, db = live["base"], live["db"]
     teacher = live["sessions"]["teacher"]["headers"]
     alice = live["sessions"]["alice"]["headers"]
     code, text = _request(base + "/api/v1/exams", headers=alice)
@@ -413,6 +413,35 @@ def test_exam_submit_and_assessment_verdict(live):
 
     code, text = _request(base + "/api/v1/assessments/as-002", headers=teacher)
     assert code == 200 and json.loads(text)["verdict"] == "UNDETERMINED"
+    code, _ = _request(
+        base + "/api/v1/assessments/as-002/review",
+        method="POST",
+        headers=alice,
+        data={"verdict": "PASS", "note": "学生无权复核"},
+    )
+    assert code == 403
+    code, text = _request(
+        base + "/api/v1/assessments/as-002/review",
+        method="POST",
+        headers=teacher,
+        data={"verdict": "PASS", "note": "人工检查两次运行输出后确认通过"},
+    )
+    assert code == 200
+    reviewed = json.loads(text)
+    assert reviewed["verdict"] == "PASS" and reviewed["auto_verdict"] == "UNDETERMINED"
+    assert reviewed["manual_confirmed"] is True and reviewed["manual_review"] is False
+    assert reviewed["review"]["reviewed_by"] == "teacher"
+    assert reviewed["detail"]["original_verdict"] == "UNDETERMINED"
+    code, _ = _request(
+        base + "/api/v1/assessments/as-001/review",
+        method="POST",
+        headers=teacher,
+        data={"verdict": "FAIL", "note": "自动结论不是待确认，不能人工改判"},
+    )
+    assert code == 400
+    assert db.query_one(
+        "SELECT COUNT(*) AS count FROM audit_log WHERE action = 'assessment.review' AND target = 'as-002'"
+    )["count"] == 1
 
     code, text = _request(base + "/metrics")
     assert 'ai_edu_assessments_total{verdict="UNDETERMINED"}' in text

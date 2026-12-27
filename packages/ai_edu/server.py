@@ -110,6 +110,7 @@ from .service import (
     list_repos,
     list_signals,
     record_assessment,
+    review_assessment,
     submit_exam,
 )
 
@@ -155,6 +156,7 @@ ROUTE_TABLE: list[tuple[str, re.Pattern[str], str, str]] = [
     ("GET", re.compile(r"^/api/v1/assessments$"), "/api/v1/assessments", "assessments"),
     ("POST", re.compile(r"^/api/v1/assessments$"), "/api/v1/assessments", "create_assessment"),
     ("GET", re.compile(r"^/api/v1/assessments/(?P<assessment_id>[A-Za-z0-9._\-]+)$"), "/api/v1/assessments/{assessment_id}", "get_assessment"),
+    ("POST", re.compile(r"^/api/v1/assessments/(?P<assessment_id>[A-Za-z0-9._\-]+)/review$"), "/api/v1/assessments/{assessment_id}/review", "assessment_review"),
     ("GET", re.compile(r"^/api/v1/assignments$"), "/api/v1/assignments", "assignments_list"),
     ("POST", re.compile(r"^/api/v1/assignments$"), "/api/v1/assignments", "assignment_save"),
     ("GET", re.compile(r"^/api/v1/assignments/audience$"), "/api/v1/assignments/audience", "assignment_audience"),
@@ -220,6 +222,7 @@ HANDLER_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "assessments": ("assessments.read",),
     "create_assessment": ("assessments.write",),
     "get_assessment": ("assessments.read",),
+    "assessment_review": ("assessments.write",),
     "assignments_list": ("assignments.read",),
     "assignment_save": ("assignments.manage",),
     "assignment_audience": ("assignments.manage",),
@@ -984,6 +987,30 @@ class Handler(BaseHTTPRequestHandler):
             own = self.current_user.get("account")
             if not own or record.get("account") != own:
                 raise Forbidden("无权查看他人测评记录")
+        self._json(200, record)
+        return 200
+
+    def handle_assessment_review(self, assessment_id: str, query) -> int:
+        payload = self._read_json()
+        record = review_assessment(
+            self.db,
+            assessment_id,
+            payload,
+            reviewed_by=self.current_user["username"],
+        )
+        audit(
+            self.db,
+            "assessment.review",
+            actor=self.current_user["username"],
+            role=self.current_user["role"],
+            target=assessment_id,
+            ip=self._client_ip(),
+            detail={
+                "auto_verdict": record.get("auto_verdict"),
+                "review_verdict": record.get("verdict"),
+                "note": (record.get("review") or {}).get("note"),
+            },
+        )
         self._json(200, record)
         return 200
 
