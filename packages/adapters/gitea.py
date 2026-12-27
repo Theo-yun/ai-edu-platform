@@ -262,27 +262,53 @@ class GiteaAdapter:
         repo: str,
         language: str,
         description: str,
+        student_email: str,
     ) -> dict[str, str]:
-        """确保学生目标仓库存在；缺少时从对应语言模板生成。"""
+        """确保学生目标仓库存在，并配置 push Webhook 与 CI 上报 Secrets。"""
         base_url = os.environ.get("GITEA_BASE_URL", "").strip()
         token = os.environ.get("GITEA_ADMIN_TOKEN", "").strip()
         if not base_url or not token:
             return {"status": "skipped", "message": "未配置 GITEA_ADMIN_TOKEN"}
+        webhook_secret = os.environ.get("AI_EDU_WEBHOOK_SECRET", "").strip()
+        if not webhook_secret:
+            return {"status": "failed", "message": "AI_EDU_WEBHOOK_SECRET 未配置"}
+        if not student_email:
+            return {"status": "failed", "message": "学生实名邮箱为空，无法配置 STUDENT_EMAIL"}
         client = GiteaClient(base_url, token, timeout=15.0)
         try:
             exists = client.repo_exists(owner, repo)
-            if exists is True:
-                return {"status": "existing", "message": f"{owner}/{repo} 已存在"}
             if exists is None:
                 return {"status": "failed", "message": "无法确认仓库状态，可能是令牌权限不足或 Gitea 不可达"}
-            template = "template-cpp" if language == "cpp" else "template-python"
-            return client.generate_repo_from_template(
-                "class-2301",
-                template,
-                owner,
-                repo,
-                description[:200] or "课程作业仓库",
-            )
+            repo_status = "existing"
+            if exists is False:
+                template = "template-cpp" if language == "cpp" else "template-python"
+                generated = client.generate_repo_from_template(
+                    "class-2301",
+                    template,
+                    owner,
+                    repo,
+                    description[:200] or "课程作业仓库",
+                )
+                if generated.get("status") not in {"created", "existing"}:
+                    return generated
+                repo_status = generated.get("status") or "created"
+            webhook_url = os.environ.get("AI_EDU_WEBHOOK_URL", "http://ai-edu:8080/webhooks/gitea").strip()
+            integration_results = [
+                client.ensure_repo_hook(owner, repo, webhook_url, webhook_secret),
+                client.ensure_action_secret(owner, repo, "AI_EDU_WEBHOOK_SECRET", webhook_secret),
+                client.ensure_action_secret(owner, repo, "STUDENT_EMAIL", student_email),
+            ]
+            failed = [item for item in integration_results if item.get("status") != "existing" and item.get("status") != "created"]
+            if failed:
+                reason = "；".join(str(item.get("message") or "未知错误") for item in failed)
+                return {
+                    "status": "failed",
+                    "message": f"{owner}/{repo} 仓库已存在，但自动上报配置失败：{reason}",
+                }
+            return {
+                "status": repo_status,
+                "message": f"{owner}/{repo} 已就绪，Webhook 与 Actions Secrets 已配置",
+            }
         except Exception as exc:  # noqa: BLE001
             return {"status": "failed", "message": f"准备仓库失败：{type(exc).__name__}"}
 
@@ -456,6 +482,66 @@ class GiteaClient:
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             return {"status": "failed", "message": f"Gitea 暂不可达：{type(exc).__name__}"}
         return {"status": "failed", "message": "Gitea 未返回预期响应"}
+
+    def ensure_repo_hook(self, owner: str, repo: str, url: str, secret: str) -> dict[str, str]:
+        path = f"/api/v1/repos/{owner}/{repo}/hooks"
+        try:
+            hooks = self._get_json(path)
+            if isinstance(hooks, list) and any(
+                (item.get("config") or {}).get("url") == url for item in hooks
+            ):
+                return {"status": "existing", "message": "push Webhook 已存在"}
+            payload = {
+                "type": "gitea",
+                "active": True,
+                "events": ["push"],
+                "config": {"url": url, "content_type": "json", "secret": secret},
+            }
+            request = urllib.request.Request(
+                self.base_url + path,
+                data=json.dumps(payload).encode("utf-8"),
+                method="POST",
+                headers={
+                    "Authorization": f"token {self.token}",
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+            )
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                response.read()
+                if response.status in (200, 201):
+                    return {"status": "created", "message": "push Webhook 已创建"}
+        except urllib.error.HTTPError as exc:
+            return {"status": "failed", "message": f"Webhook 配置失败（HTTP {exc.code}）"}
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return {"status": "failed", "message": f"Webhook 配置失败：{type(exc).__name__}"}
+        return {"status": "failed", "message": "Webhook 配置未返回预期响应"}
+
+    def ensure_action_secret(self, owner: str, repo: str, name: str, value: str) -> dict[str, str]:
+        base = f"/api/v1/repos/{owner}/{repo}/actions/secrets"
+        try:
+            existing = self._get_json(base)
+            if isinstance(existing, list) and any(item.get("name") == name for item in existing):
+                return {"status": "existing", "message": f"Actions Secret {name} 已存在"}
+            request = urllib.request.Request(
+                f"{self.base_url}{base}/{urllib.parse.quote(name, safe='')}",
+                data=json.dumps({"data": value}).encode("utf-8"),
+                method="PUT",
+                headers={
+                    "Authorization": f"token {self.token}",
+                    "Accept": "application/json",
+                    "Content-Type": "application/json",
+                },
+            )
+            with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                response.read()
+                if response.status in (200, 201, 204):
+                    return {"status": "created", "message": f"Actions Secret {name} 已创建"}
+        except urllib.error.HTTPError as exc:
+            return {"status": "failed", "message": f"Actions Secret {name} 配置失败（HTTP {exc.code}）"}
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            return {"status": "failed", "message": f"Actions Secret {name} 配置失败：{type(exc).__name__}"}
+        return {"status": "failed", "message": f"Actions Secret {name} 未返回预期响应"}
 
     def list_commits(self, owner: str, repo: str, since: str | None = None, max_pages: int = 3, limit: int = 50) -> list[dict[str, Any]]:
         items: list[dict[str, Any]] = []

@@ -767,12 +767,13 @@ class Handler(BaseHTTPRequestHandler):
         adapter = self._adapter()
         availability = adapter.repo_available(full_name)
         preparation_error = ""
-        if availability is False and assignment_target:
+        if assignment_target:
             prepared = adapter.ensure_assignment_repo(
                 owner,
                 name,
                 str(assignment_target.get("language") or "python"),
                 f"{assignment_target.get('title', '课程作业')} · 自动准备仓库",
+                str(self.current_user.get("email") or "").strip().lower(),
             )
             audit(
                 self.db,
@@ -787,6 +788,7 @@ class Handler(BaseHTTPRequestHandler):
             if prepared.get("status") in {"created", "existing"}:
                 availability = True
             else:
+                availability = False
                 preparation_error = str(prepared.get("message") or "模板仓库生成失败")
         if availability is False:
             safe_name = html.escape(full_name)

@@ -630,7 +630,7 @@ def test_teacher_assignment_dispatch_and_student_status_flow(live, monkeypatch):
     monkeypatch.setattr(
         GiteaAdapter,
         "ensure_assignment_repo",
-        lambda self, owner, repo, language, description: (
+        lambda self, owner, repo, language, description, student_email: (
             repo_calls.append((owner, repo, language))
             or {"status": "created", "message": f"已生成 {owner}/{repo}"}
         ),
@@ -668,7 +668,8 @@ def test_teacher_assignment_dispatch_and_student_status_flow(live, monkeypatch):
     assert code == 200
     repo_result = json.loads(text)
     assert repo_result["summary"]["created"] == 1
-    assert repo_calls == [("alice", "project-a", "python")]
+    # 学生首次打开会自愈检查一次，教师随后手动准备会再幂等检查一次。
+    assert repo_calls == [("alice", "project-a", "python"), ("alice", "project-a", "python")]
     code, _ = _request(
         base + f"/api/v1/assignments/{assignment_id}/repos",
         method="POST",
@@ -751,8 +752,8 @@ def test_repo_open_auto_prepares_assignment_repository(live, monkeypatch):
     calls: list[tuple[str, str, str]] = []
     monkeypatch.setattr(GiteaAdapter, "repo_available", lambda self, repo: False)
 
-    def prepared(self, owner, repo, language, description):
-        calls.append((owner, repo, language))
+    def prepared(self, owner, repo, language, description, student_email):
+        calls.append((owner, repo, language, student_email))
         if owner == "alice":
             return {"status": "created", "message": "已生成"}
         return {"status": "failed", "message": "Gitea 用户不存在"}
@@ -760,7 +761,7 @@ def test_repo_open_auto_prepares_assignment_repository(live, monkeypatch):
     monkeypatch.setattr(GiteaAdapter, "ensure_assignment_repo", prepared)
     code, _, headers = _request_noredirect(base + "/api/v1/repo-open/alice/project-auto", headers=alice)
     assert code == 302 and headers["Location"] == "/alice/project-auto"
-    assert calls == [("alice", "project-auto", "python")]
+    assert calls == [("alice", "project-auto", "python", "alice@stu.edu.cn")]
     code, text, _ = _request_noredirect(base + "/api/v1/repo-open/bob/project-auto", headers=bob)
     assert code == 404
     assert "作业目标仓库暂未准备好" in text and "Gitea 用户不存在" in text

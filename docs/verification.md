@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **108 passed** |
+| 自动化测试 | `python -m pytest` | **109 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -87,6 +87,7 @@
 25. 教师作业派发：新增 `assignments` 表与 `GET/POST /api/v1/assignments`，教师/管理员可创建/编辑标题、说明、目标仓库名、Python/C++、截止时间和发布状态；学生只看到 `published=1` 作业，目标仓库按 `本人学习账号/仓库名` 生成。教师统计按有效学生名单计算分配人数、发布时间后有代码提交的去重人数、有测评记录人数及 PASS 人数；已有提交后锁定目标仓库名，草稿仅教师可见。`#/repos` 在教师/管理员侧显示“作业派发”，学生侧显示“我的作业”，不再共用同一视图。专项测试覆盖角色越权、草稿隔离、提交状态、测评状态、统计口径和仓库名锁定。WSL 部署前备份源码/前端与 PostgreSQL 到 `backups/opt05-teacher-assignments-20261227T071106Z`；真实栈教师发布/草稿均 200、教师可见 2 条、学生仅见 1 条且目标仓库为 `本人账号/project-a`、初始状态 `not_submitted`；临时作业和学生已清理，`demo_check.sh` 37/37。
 26. 作业目标仓库可打开与准备：`repo-open` 对学生的可见仓库集合加入已发布作业的 `target_repo`，解决首次提交前因暂无学习信号而返回 `repo not found` 的问题。教师新增 `POST /api/v1/assignments/{id}/repos` 与“准备学生仓库”弹窗，可按指定账号或全部在读学生检查目标仓库，缺少时从 `class-2301/template-python|cpp` 生成，已有仓库跳过并返回 created/existing/skipped/failed 汇总。测试覆盖作业目标外链 302、模板生成请求载荷、教师准备仓库、学生越权、已有仓库不改写。WSL 备份到 `backups/opt05b-assignment-repos-20261227T072248Z` 后部署；真实临时学生验证 `prepare_http=200 / created=1`、作业目标仓库正确、首次提交前 `repo-open=302`、Gitea 仓库页 200；临时仓库/Gitea 用户/门户账号均清理为 absent/0。
 27. 作业仓库自动准备：学生首次点击已发布作业的“提交代码”时，`repo-open` 发现 Gitea 仓库不存在会自动调用模板生成，成功后直接 302 进入 Gitea，无需教师事先点“准备学生仓库”；自动生成结果写入 `assignment.repo.auto` 审计。若学生 Gitea 账号未开通或令牌无仓库权限，则显示中文说明页“作业目标仓库暂未准备好”，不再返回裸 JSON。教师手动“准备学生仓库”仍保留为批量/排障入口。专项测试覆盖自动创建成功跳转、创建失败说明页及审计目标。WSL 备份 `backups/opt05c-auto-assignment-repo-20261227T073325Z` 后部署；真实临时学生未手动准备，首次 `repo-open=302` 并自动生成目标仓库，Gitea 页面 200，`assignment.repo.auto` 审计存在；临时仓库和账号已清理。
+28. 自动仓库联动配置：仓库存在或新建后统一幂等检查并安装 `push` Webhook（`http://ai-edu:8080/webhooks/gitea`）、Actions Secret `AI_EDU_WEBHOOK_SECRET` 与 `STUDENT_EMAIL`；缺失即补、已存在跳过。学生首次点击和教师“准备学生仓库”都会执行自愈，避免“Gitea 仓库有提交但门户无信号、状态不变”。测试覆盖 C++ 模板选择、Webhook/两个 Secret 的调用与载荷；已有仓库可重新点击补齐配置。
 
 ## 5. 明确未覆盖或不可外推的边界
 

@@ -58,6 +58,18 @@ def _student_roster(db: Database) -> list[str]:
     return [str(row["account"]) for row in rows]
 
 
+def _student_emails(db: Database) -> dict[str, str]:
+    rows = db.query(
+        "SELECT account, email FROM users "
+        "WHERE role = 'student' AND active = 1 AND account IS NOT NULL AND account <> ''"
+    )
+    return {
+        str(row["account"]): str(row.get("email") or "").strip().lower()
+        for row in rows
+        if row.get("account")
+    }
+
+
 def _student_status(
     db: Database,
     db_row: dict[str, Any],
@@ -235,6 +247,7 @@ def prepare_assignment_repos(
     if not row:
         raise BadRequest("作业不存在")
     roster = _student_roster(db)
+    emails = _student_emails(db)
     if accounts is None or not accounts:
         targets = roster
     else:
@@ -252,6 +265,7 @@ def prepare_assignment_repos(
             str(row["repo_name"]),
             str(row.get("language") or "python"),
             description,
+            emails.get(account, ""),
         )
         results.append({"account": account, "repo": f"{account}/{row['repo_name']}", **result})
     summary = {

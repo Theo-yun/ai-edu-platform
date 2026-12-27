@@ -152,3 +152,48 @@ def test_gitea_generate_assignment_repo_uses_language_template(monkeypatch):
     payload = json.loads(captured["request"].data.decode("utf-8"))
     assert payload["owner"] == "theo" and payload["name"] == "project-a"
     assert payload["git_content"] is True and payload["webhook"] is False
+
+
+def test_ensure_assignment_repo_installs_webhook_and_action_secrets(db, monkeypatch):
+    monkeypatch.setenv("GITEA_BASE_URL", "http://gitea.invalid")
+    monkeypatch.setenv("GITEA_ADMIN_TOKEN", "repo-admin-token")
+    monkeypatch.setenv("AI_EDU_WEBHOOK_SECRET", "webhook-secret")
+    monkeypatch.setenv("AI_EDU_WEBHOOK_URL", "http://ai-edu:8080/webhooks/gitea")
+    calls = []
+    monkeypatch.setattr(GiteaClient, "repo_exists", lambda self, owner, repo: False)
+    monkeypatch.setattr(
+        GiteaClient,
+        "generate_repo_from_template",
+        lambda self, template_owner, template_repo, owner, repo, description: (
+            calls.append(("repo", template_repo, owner, repo))
+            or {"status": "created", "message": "created"}
+        ),
+    )
+    monkeypatch.setattr(
+        GiteaClient,
+        "ensure_repo_hook",
+        lambda self, owner, repo, url, secret: (
+            calls.append(("hook", url, secret)) or {"status": "created", "message": "created"}
+        ),
+    )
+    monkeypatch.setattr(
+        GiteaClient,
+        "ensure_action_secret",
+        lambda self, owner, repo, name, value: (
+            calls.append(("secret", name, value)) or {"status": "created", "message": "created"}
+        ),
+    )
+    result = GiteaAdapter(db).ensure_assignment_repo(
+        "theo",
+        "project-a",
+        "cpp",
+        "函数作业",
+        "hcyyyx1990027@gmail.com",
+    )
+    assert result["status"] == "created"
+    assert calls == [
+        ("repo", "template-cpp", "theo", "project-a"),
+        ("hook", "http://ai-edu:8080/webhooks/gitea", "webhook-secret"),
+        ("secret", "AI_EDU_WEBHOOK_SECRET", "webhook-secret"),
+        ("secret", "STUDENT_EMAIL", "hcyyyx1990027@gmail.com"),
+    ]
