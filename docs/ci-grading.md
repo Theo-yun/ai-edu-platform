@@ -4,7 +4,7 @@
 
 ```
 学生 push → Gitea Actions（act_runner，CPU）
-  ├─ lint / test / build_test 作业（ruff、pytest+覆盖率、wheel 制品、clang-format、make coverage、C++ 制品）
+  ├─ lint / test / build_test 作业（ruff、pytest+覆盖率、wheel 构建校验、clang-format、make coverage、C++ 产物构建校验）
   └─ report-ci-result 作业（if: always()）→ HMAC 签名上报 workflow_run 到平台 /webhooks/gitea
         → 平台验签、事件入库、派生 build_test 信号
         → 平台写入 assessment_jobs 持久任务 → worker POST 判分服务 /grade（GRADER_SERVICE_URL，X-Grader-Token）
@@ -27,16 +27,20 @@
 Python 模板流水线（`.gitea/workflows/ci.yml`）：
 
 1. `lint`：ruff 规范检查；附带「提交邮箱与实名邮箱一致性提示」步骤（不一致输出 warning，不阻断构建）。
-2. `test`：pytest + coverage（门槛 70%），构建 wheel、安装后导入校验，并上传 `python-wheel` 制品。
+2. `test`：pytest + coverage（门槛 70%），构建 wheel、安装后导入校验，并记录 wheel 的 SHA-256。
 3. `assess`：自动测评预检，连续运行两次测试并产出 `report-run1.xml` / `report-run2.xml`（仅确认测试可重复运行；
    正式结论不取自这里，而由平台收到 CI 完成事件后调用判分服务在沙箱中判分）。
 4. `report`：`if: always()` 汇总 `needs.*.result` 得出 `success` / `failure`，用 `AI_EDU_WEBHOOK_SECRET` 计算 HMAC-SHA256 签名后 POST 到
    `http://ai-edu:8080/webhooks/gitea`（`X-Gitea-Event: workflow_run`），payload 与 Gitea `workflow_run` 事件结构对齐，
    由服务端派生 `build_test` 信号。提交邮箱取自 `git log -1 --format=%ae`，保证信号归属到实名学生。
 
-> 流水线使用 Gitea 兼容的 `checkout` 与 `upload-artifact` Action，其余步骤直接使用 runner 镜像自带的 Python 3；
-> pip 源设为阿里云 PyPI 镜像，避免 `setup-python` 从 GitHub 下载解释器导致国内网络超时。Python 的 wheel 作为
-> `python-wheel` 制品保存；C++ 的测试可执行文件与覆盖率报告打包为 `cpp-build-and-coverage` 制品。
+> **当前最终口径（2026-12-28 确定）为“构建验证 + SHA-256 校验和”。** 工作流通过内网 Gitea 拉取代码，
+> 其余步骤使用 runner 镜像自带的 Python 3；pip 源设为国内镜像，避免外部 Action 下载解释器或制品上传 Action
+> 因 TLS 超时阻断学生提交。Python 构建 wheel 并记录 SHA-256；C++ 打包测试可执行文件与 `coverage.xml`
+> 后记录 SHA-256。构建产物在作业容器内验证，但不做跨作业持久化上传。
+>
+> 历史版本曾使用 Gitea 兼容的 `checkout` 与 `upload-artifact` Action，并在 run 68/69 验证过制品上传；
+> 该证据保留在 `reports/pilot/ci-artifacts-final.json`，但当前稳定模板不再依赖 `gitea.com` 外部 Action。
 
 > **为什么由 CI 主动上报**：Gitea 1.22.3 的 Webhook 事件枚举中不存在 `workflow_run` / `workflow_job`（创建/更新 Hook 时会被服务端回落到仅 `push`），
 > 且该版本尚无 `/repos/{owner}/{repo}/actions/runs` REST API，因此改用「CI 收尾作业主动上报 + `workflow_run` 负载」方案；
@@ -44,7 +48,7 @@ Python 模板流水线（`.gitea/workflows/ci.yml`）：
 > 每个需要上报的仓库必须配置 Actions Secret `AI_EDU_WEBHOOK_SECRET`（值同服务端 `.env`），否则该步骤打印提示并跳过（`continue-on-error: true`，不影响构建结论）。
 
 C++ 模板流水线：clang-format 检查（apt 源已切换 USTC 镜像）→ `make coverage`（g++ `-Wall -Wextra -Werror --coverage`，
-gcovr 行覆盖率门槛 70%）→ 打包 `test_calculator` 与 `coverage.xml` 并上传制品 → 同样的 `report-ci-result` 作业。
+gcovr 行覆盖率门槛 70%）→ 打包 `test_calculator` 与 `coverage.xml`、输出 SHA-256 → 同样的 `report-ci-result` 作业。
 
 ## 2. 沙箱执行器
 
