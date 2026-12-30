@@ -167,6 +167,7 @@ def main() -> int:
     parser.add_argument("--timeout", type=int, default=1800)
     parser.add_argument("--keep", action="store_true")
     parser.add_argument("--recreate", action="store_true")
+    parser.add_argument("--restart-runner", action="store_true")
     args = parser.parse_args()
 
     repo = pathlib.Path(__file__).resolve().parents[1]
@@ -175,6 +176,10 @@ def main() -> int:
     token = os.environ.get("GITEA_ADMIN_TOKEN") or env["GITEA_ADMIN_TOKEN"]
     webhook_secret = os.environ.get("AI_EDU_WEBHOOK_SECRET") or env["AI_EDU_WEBHOOK_SECRET"]
     base = os.environ.get("GITEA_BASE_URL") or "http://127.0.0.1:3000"
+    if args.restart_runner:
+        print("[runner] restarting inside the same WSL runtime", flush=True)
+        subprocess.run(["docker", "restart", "ai-edu-gitea-runner-1"], check=True, stdout=subprocess.DEVNULL)
+        time.sleep(8)
 
     rows = psql_rows(
         "SELECT username,email,display_name,account FROM users "
