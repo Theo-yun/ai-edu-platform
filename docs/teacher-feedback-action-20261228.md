@@ -35,13 +35,16 @@
 
 ## 3. 生产环境与 `age` 恢复
 
-**部署边界：已明确；真实 age 演练：待完成。**
+**部署边界：已明确；真实 age 演练：已完成（2026-12-30）。**
 
 - 当前部署形态为 WSL2 单机 Docker Compose；
 - k3s 为单节点工程演练，不等同校内正式生产环境；
 - 当前 HTTPS 使用自签证书，正式上线必须替换为学校或域名 CA 证书；
 - 备份脚本、加密模式、恢复脚本和自动演练路径已有自动化回归；
-- 真实 `age` 二进制的恢复演练尚未完成：本次执行环境访问 Ubuntu 源与 GitHub release 下载均超时，未安装成功，因此不能宣称已实测 `.dump.age` 恢复。
+- 真实 `age` v1.2.1 已从官方 release 下载并安装到 WSL 用户目录；
+- 使用临时离线密钥执行真实加密备份与恢复演练，密钥和归档在演练后清理且未进入 Git；
+- 报告 `reports/generated/restore-drill-20261230110445.json`：`encrypted=true`，SHA-256 校验通过，RTO 8 秒、RPO 8 秒，events 97/97、signals 47/47、identities 56/56，`rows_match=true`；
+- 报告中的 `replay_consistent=false` 如实保留；同一时刻对运行源库执行 `python -m packages.ai_edu.replay` 返回 `ok=true`、前后 digest 一致（47 signals、50 skips、97 events），因此恢复演练的“行数恢复”已验证，自动重放一致性仍应作为后续排查项，不写成全绿。
 
 真实演练完成标准：
 

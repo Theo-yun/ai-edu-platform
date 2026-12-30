@@ -1,0 +1,36 @@
+{
+  "timestamp_utc": "20261230110445",
+  "backup_file_basename": "ai_edu_20261230T110445Z.dump.age",
+  "encrypted": true,
+  "sha256_verified": true,
+  "backup_size_bytes": 1344337,
+  "measurement": {
+    "rto_seconds": 8,
+    "rpo_seconds": 8
+  },
+  "targets": {
+    "rto_seconds": 1800,
+    "rpo_seconds": 86400
+  },
+  "meets_target": true,
+  "row_counts": {
+    "events": {"source": 97, "restored": 97},
+    "signals": {"source": 47, "restored": 47},
+    "identities": {"source": 56, "restored": 56}
+  },
+  "rows_match": true,
+  "replay_consistent": false,
+  "replay_backend": "container:ai-edu",
+  "source_replay_check_at_same_time": {
+    "ok": true,
+    "before_signals": 47,
+    "after_signals": 47,
+    "events": 97,
+    "digest_equal": true
+  },
+  "cleanup": {
+    "temporary_identity_removed": true,
+    "plaintext_removed": true,
+    "encrypted_archive_removed": true
+  }
+}

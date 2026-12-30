@@ -99,12 +99,13 @@
 37. 在线考试第二批：① 教师可对 `never` 策略考试统一发布成绩并写入审计，成绩发布状态持久化；② 考试可配置及格百分比及首次/最近/最高成绩策略；③ 新增一键复制考试草稿，复制配置和题目但不复制作答；④ 草稿保存失败按 1/2/4/8/10 秒自动重试，网络恢复自动补传，未保存离开提醒，倒计时改用单调时钟并每 30 秒校准服务端；⑤ 题目支持 JSON 批量导入与当前题目导出；⑥ 新增正式答卷活动/过期/自动交卷/草稿冲突指标及 `ExamOverdueBacklog` 告警。WSL 备份源码和 PostgreSQL 到 `backups/opt18-exam-release-20261227T173315Z`；部署后字段迁移成功、Prometheus 21 条规则有效、11/11 目标正常，前端返回 `20261227-exam-release` 资源版本。
 38. 测评教师人工复核：`grade_results` 新增 `auto_verdict` 与 `review_verdict/review_note/reviewed_by/reviewed_at`，保留自动结论和原始判分证据；新增 `POST /api/v1/assessments/{id}/review`，仅教师/管理员可把 `UNDETERMINED` 确认为 `PASS` 或 `FAIL`，复核说明必填并写 `assessment.review` 审计。确认后有效 `verdict` 更新，门户、作业状态和统计使用确认结论；API 仍返回原自动结论及复核信息。前端测评列表显示“复核”按钮，详情抽屉展示人工确认入口、原自动结论、复核人、时间和说明。WSL 备份源码与 PostgreSQL 到 `backups/opt19-assessment-review-20261227T174015Z`；真实迁移后历史记录 `auto_verdict` 已回填，原 `UNDETERMINED` 证据未被改写，前端返回 `20261227-assessment-review`。
 39. 教师反馈落实台账：新增 `docs/teacher-feedback-action-20261228.md`，将 CI 制品最终口径确定为“构建验证 + SHA-256 校验和”，同步修正 `docs/ci-grading.md` 中已过时的上传 Action 描述；明确真实试点/长期数据边界、WSL2 与自签证书生产边界、外部心跳 Watchdog 设计、逐条监控演练、四场景 UI 验收、30 人 Runner 压测和班级限制论文表述。真实 `age` 演练仍未完成：2026-12-29 执行环境中 Ubuntu apt 与 GitHub release 下载均超时，未安装真实 `age`，该项继续保留为待执行，不写成已实测。
+40. 真实 `age` 加密恢复演练：通过 Windows 网络下载官方 `age` v1.2.1 并安装到 WSL `~/.local/bin`；使用临时离线密钥对执行交付仓库 `backup.sh` → `*.dump.age` → SHA-256 → `drill.sh` 解密恢复临时 PostgreSQL。原始报告 `reports/generated/restore-drill-20261230110445.json`，Git 跟踪脱敏证据 `reports/security-evidence/age-restore-20261230/`；结果为 `encrypted=true`、`meets_target=true`、RTO 8 秒、RPO 8 秒、rows_match=true，events 97/97、signals 47/47、identities 56/56。临时密钥、明文和加密归档在演练后清理。报告中的 `replay_consistent=false` 如实保留；同刻对源库运行 replay 为 `ok=true`、digest 前后一致，恢复自动重放仍需继续排查，不将本次演练写成全项通过。
 
 ## 5. 明确未覆盖或不可外推的边界
 
 - **真实班级长期运营**：当前账号/仓库/提交为仿真试点；没有完整学期的真实运营数据。
 - **本轮运行打磨为部分部署**：增量物化及其依赖、仓库外链修复已同步到 WSL、重建 `ai-edu` 并复验，`demo_check.sh` 为 37/37；备份加密、旧考试页删除和 Grafana 队列面板仍只在 Windows 交付分支完成代码/脚本验证，尚未同步运行栈。最终交付前仍需对这三项做实际部署复验。
-- **真实 `age` 密钥演练**：备份加密路径已用可控 stub 完整验证脚本编排，但当前 WSL 未安装真实 `age` 二进制；真实试点上线前必须安装 `age`、用真实公钥生成归档，并用离线私钥完成一次 `.dump.age` 恢复演练、核对 `backup_encrypted=1` 与报告 `encrypted=true`。
+- **真实 `age` 恢复边界**：2026-12-30 已用真实 `age` v1.2.1 完成 `.dump.age` 加密、校验、解密与临时库恢复，RTO/RPO 8 秒且关键表行数一致；演练报告 `replay_consistent=false`，而源库 replay 为一致，后续仍需定位恢复库重放差异。私钥为一次性临时密钥并已清理，生产仍需使用正式离线密钥重新演练与保管。
 - **真实试点工具已准备但未见真实数据**：分库、队列、备份扩展与导出脚本均已验证；真实班级执行后仍需按 `docs/pilot-data-guide.md` 归档授权与最终样本口径。
 - **学期可用率 ≥99.5%**：短期仪表盘数字只能证明监控有效，不能替代完整学期观测。
 - **校内服务器实际落地**：k3s 演练在 WSL2 单节点完成；校内物理/虚拟机长期运行需现场部署。
