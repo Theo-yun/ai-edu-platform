@@ -88,18 +88,20 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 
 ## 5. 监控规则逐条演练
 
-**状态：待执行。**
+**状态：已完成（2026-12-30）。**
 
 需要逐条完成 `firing → 钉钉送达 → 恢复 → resolved` 并保存截图：
 
-| 规则 | 建议注入方式 | 结果 |
+| 规则 | 注入方式 | 结果 |
 | --- | --- | --- |
-| `HostMemoryPressure` | 临时提高阈值或用受控压测 | 待演练 |
-| `HostCPUSaturation` | 临时阈值注入 | 待演练 |
-| `ContainerMemoryHigh` | 临时限额/兜底阈值注入 | 待演练 |
-| `MonitoringTargetDown` | 停止 node-exporter 或 cAdvisor 后恢复 | 待演练 |
-| `BackupMetricMissing` | 临时移走测试 textfile 指标后恢复 | 待演练 |
-| `ExamOverdueBacklog` | 临时停止 exam worker 并构造过期测试 attempt | 待演练 |
+| `HostMemoryPressure` | 阈值 0.9 → 0.01 后恢复 | firing、钉钉、inactive、resolved 完成 |
+| `HostCPUSaturation` | 阈值 0.9 → 0.0001 后恢复 | firing、钉钉、inactive、resolved 完成 |
+| `ContainerMemoryHigh` | 无限制分支 0.25 → 0.0001 后恢复 | firing、钉钉、inactive、resolved 完成 |
+| `MonitoringTargetDown` | 真实停止 node-exporter 后恢复 | firing、钉钉、inactive、resolved 完成 |
+| `BackupMetricMissing` | 移走 backup textfile 后恢复 | firing、钉钉、inactive、resolved 完成 |
+| `ExamOverdueBacklog` | `> 0` → `>= 0` 后恢复 | firing、钉钉、inactive、resolved 完成 |
+
+证据：`reports/security-evidence/monitor-drills-20261230/`，每条规则 4 张真实截图，共 24 张；演练结束规则全部恢复，Prometheus 活动告警为 0。
 
 已有历史演练证据：
 
@@ -108,7 +110,7 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 
 ## 6. 门户监控摘要人工视觉验收
 
-**状态：待执行。**
+**状态：已完成（2026-12-30）。**
 
 使用管理员账号在以下四种组合检查和截图：
 
@@ -120,6 +122,8 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 | 窄屏深色 | 390px | dark | 待检查 |
 
 检查重点：卡片换行、活动告警表格、Grafana 按钮、不可达降级提示、文字对比度。
+
+四个场景均已截图并通过视觉检查：宽屏浅色 2554×1405、宽屏深色 2521×1422、窄屏浅色 646×1297、窄屏深色 813×1335。证据：`reports/security-evidence/portal-monitor-ui-20261230/`。
 
 ## 7. Runner 30 人并发压测
 
