@@ -1,0 +1,28 @@
+{
+  "attempt_id": "runner-load-30-20261230",
+  "generated_at_utc": "2026-12-30T11:31:00Z",
+  "status": "invalid_infrastructure_interruption",
+  "environment": "WSL2 Docker Compose",
+  "runner": "runner-cpu-1",
+  "observed_runner_slots": 2,
+  "requested_students": 30,
+  "prepared_repositories": 30,
+  "simultaneous_push_requests_accepted": 30,
+  "action_runs_created": 30,
+  "action_tasks_assigned": 2,
+  "action_job_containers_created": 0,
+  "terminal_runs": 0,
+  "queue_p50_seconds": null,
+  "queue_p95_seconds": null,
+  "result": "invalid",
+  "reason": "Gitea runner declared successfully and assigned two lint tasks, but no action job containers were created and no run reached terminal state; an earlier attempt was also interrupted by the WSL environment restarting. The sample is not a valid capacity result.",
+  "cleanup": {
+    "temporary_repositories_deleted": 30,
+    "database_backup": "/home/edu/ai-edu-platform/backups/runner-loadtest30-20261230T111808Z/ai_edu_before.dump"
+  },
+  "follow_up": [
+    "Stabilize WSL/Docker runner runtime before rerunning",
+    "Confirm runner can execute one normal template run end-to-end",
+    "Repeat the same 30-account barrier submission and retain only completed samples"
+  ]
+}

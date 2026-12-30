@@ -123,7 +123,7 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 
 ## 7. Runner 30 人并发压测
 
-**状态：待执行。**
+**状态：已尝试，首轮因 WSL Runner 运行态异常判为无效样本，待稳定后重跑。**
 
 验收目标：
 
@@ -133,6 +133,17 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 - 输出成功率和失败原因；
 - 与现有轻量 3 并发试点约 60 秒 P95 对比；
 - 压测前备份数据库，压测后清理临时仓库并保留脱敏汇总。
+
+2026-12-30 尝试记录：
+
+- 备份 PostgreSQL 到 `backups/runner-loadtest30-20261230T111808Z/ai_edu_before.dump`；
+- 为 30 名 `stu2301xx` 演示学生创建临时仓库并配置 Webhook/Secrets；
+- 30 次同刻 push 请求全部接受，Gitea 创建 30 条 `action_run`；
+- Runner 成功分配了 2 个 lint task，但没有创建任何 Actions 作业容器，0 条运行进入终态；此前一轮还遇到 WSL 重启中断；
+- 该样本判为 `invalid_infrastructure_interruption`，不计算排队 P95，不作为容量结论；
+- 30 个临时仓库已全部删除，原始备份保留；
+- 无效尝试证据：`reports/pilot/runner-load-30-20261230-attempt.json`；
+- 重跑前置条件：先确认 Runner 能正常完成一次模板仓库运行，再重新执行同一脚本。
 
 ## 8. 班级管理限制
 
