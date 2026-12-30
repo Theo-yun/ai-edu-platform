@@ -65,7 +65,7 @@ jobs:
         run: python3 -m pytest --cov=src --cov-report=term-missing --cov-fail-under=70
       - name: Build Python wheel
         run: |
-          python3 -m build --wheel --outdir dist
+          python3 -m build --wheel --no-isolation --outdir dist
           python3 -m pip install --quiet --force-reinstall dist/*.whl || python3 -m pip install --quiet --break-system-packages --force-reinstall dist/*.whl
           python3 -c "from homework.calculator import add; assert add(1, 2) == 3"
           ls -lh dist/*

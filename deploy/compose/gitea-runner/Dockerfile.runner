@@ -1,0 +1,6 @@
+FROM gitea/runner-images:ubuntu-latest
+
+COPY wheels /tmp/wheels
+RUN python3 -m pip install --no-index --find-links=/tmp/wheels \
+    ruff pytest pytest-cov coverage build setuptools wheel \
+    && rm -rf /tmp/wheels

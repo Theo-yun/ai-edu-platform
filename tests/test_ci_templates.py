@@ -63,3 +63,9 @@ def test_report_uses_bound_student_email_instead_of_automation_commit_author() -
         step = report_steps[0]
         assert step["env"]["STUDENT_EMAIL"] == "${{ secrets.STUDENT_EMAIL }}"
         assert 'os.environ.get("STUDENT_EMAIL") or git("log", "-1", "--format=%ae")' in step["run"]
+
+
+def test_python_template_builds_with_preinstalled_runner_dependencies() -> None:
+    root = Path(__file__).resolve().parents[1]
+    text = (root / "ci_templates/python/.gitea/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "python3 -m build --wheel --no-isolation --outdir dist" in text

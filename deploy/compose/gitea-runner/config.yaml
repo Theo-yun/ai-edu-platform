@@ -12,9 +12,9 @@ runner:
   fetch_timeout: 5s
   fetch_interval: 2s
   labels:
-    - ubuntu-latest:docker://gitea/runner-images:ubuntu-latest
+    - ubuntu-latest:docker://ai-edu/runner-python:local
     - ubuntu-22.04:docker://gitea/runner-images:ubuntu-22.04
-    - cpu:docker://gitea/runner-images:ubuntu-latest
+    - cpu:docker://ai-edu/runner-python:local
 
 cache:
   enabled: true
@@ -31,4 +31,5 @@ container:
   workdir_parent: /workspace
   valid_volumes: []
   docker_host: ""
-  force_pull: true
+  # 本地预热镜像，避免每次作业都联网拉取基础镜像。
+  force_pull: false

@@ -1,0 +1,45 @@
+{
+  "generated_at": "2026-12-30T12:29:39.987050+00:00",
+  "count": 1,
+  "temporary_repo": "runner-smoke-20261230",
+  "runner_id": "runner-cpu-1",
+  "configured_capacity": 2,
+  "submission_failures": [],
+  "summary": {
+    "submitted": 1,
+    "push_accepted": 1,
+    "runs_created": 1,
+    "terminal": 1,
+    "success": 1,
+    "failed": 0,
+    "cancelled": 0,
+    "queue_p50_seconds": 3.0,
+    "queue_p95_seconds": 3.0,
+    "queue_max_seconds": 3,
+    "run_p95_seconds": 13.0,
+    "run_max_seconds": 13
+  },
+  "runs": [
+    {
+      "run_id": 239,
+      "repo_id": 165,
+      "status": 1,
+      "created": 1798633759,
+      "started": 1798633762,
+      "stopped": 1798633775,
+      "queue_seconds": 3,
+      "run_seconds": 13,
+      "total_seconds": 16,
+      "commit_sha": "d049c7aeebf4357c5bfb11d06c55356b928e56fb",
+      "title": "test: runner concurrent load 20261230T122918Z"
+    }
+  ],
+  "submissions": [
+    {
+      "owner": "stu230106",
+      "http": 200,
+      "started": 1798633758.4817767,
+      "error": ""
+    }
+  ]
+}

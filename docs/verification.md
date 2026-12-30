@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **125 passed** |
+| 自动化测试 | `python -m pytest` | **126 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -101,6 +101,7 @@
 39. 教师反馈落实台账：新增 `docs/teacher-feedback-action-20261228.md`，将 CI 制品最终口径确定为“构建验证 + SHA-256 校验和”，同步修正 `docs/ci-grading.md` 中已过时的上传 Action 描述；明确真实试点/长期数据边界、WSL2 与自签证书生产边界、外部心跳 Watchdog 设计、逐条监控演练、四场景 UI 验收、30 人 Runner 压测和班级限制论文表述。真实 `age` 演练仍未完成：2026-12-29 执行环境中 Ubuntu apt 与 GitHub release 下载均超时，未安装真实 `age`，该项继续保留为待执行，不写成已实测。
 40. 真实 `age` 加密恢复演练：通过 Windows 网络下载官方 `age` v1.2.1 并安装到 WSL `~/.local/bin`；使用临时离线密钥对执行交付仓库 `backup.sh` → `*.dump.age` → SHA-256 → `drill.sh` 解密恢复临时 PostgreSQL。原始报告 `reports/generated/restore-drill-20261230110445.json`，Git 跟踪脱敏证据 `reports/security-evidence/age-restore-20261230/`；结果为 `encrypted=true`、`meets_target=true`、RTO 8 秒、RPO 8 秒、rows_match=true，events 97/97、signals 47/47、identities 56/56。临时密钥、明文和加密归档在演练后清理。报告中的 `replay_consistent=false` 如实保留；同刻对源库运行 replay 为 `ok=true`、digest 前后一致，恢复自动重放仍需继续排查，不将本次演练写成全项通过。
 41. Runner 30 人并发压测首次尝试：新增可复现脚本 `scripts/runner_load_test.py`，备份 PostgreSQL 后为 30 名学生建立临时仓库并完成 30 次同刻 push，Gitea 实际创建 30 条 `action_run`。但当前 WSL Runner 在分配 2 个 lint task 后未创建任何 Actions 作业容器，0 条运行进入终态，且此前一轮遭遇 WSL 环境重启；该轮判为 `invalid_infrastructure_interruption`，不计算 P50/P95、不宣称完成 30 人容量验证。30 个临时仓库已清理，证据 `reports/pilot/runner-load-30-20261230-attempt.json`，后续需先验证单次模板运行正常再重跑。
+42. Runner 30 人并发压测有效完成：修复跨 WSL 实例重启 Runner 问题，新增 `--restart-runner` 同实例执行；用 13 个离线 Linux wheels 构建 `ai-edu/runner-python:local`，`--network=none` 验证 Ruff/pytest/coverage/build/setuptools 可用；Runner labels 切换本地镜像并设 `force_pull=false`；Python 模板 wheel 构建改为 `--no-isolation`。单次验证排队 3 秒、运行 13 秒、success。正式 30 人 barrier 压测：push 30/30 接受、action_run 30 条、终态 30 条、成功 30/30、失败 0/取消 0；排队 P50=27s、P95=54s、最大55s，运行 P95=176s、最大176s。报告 `reports/pilot/runner-load-30-20261230.json` 与 `runner-smoke-20261230.json`；临时仓库已清理。此前无效尝试证据保留为基础设施问题排查记录，不混入容量统计。
 
 ## 5. 明确未覆盖或不可外推的边界
 

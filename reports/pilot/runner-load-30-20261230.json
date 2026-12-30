@@ -1,0 +1,596 @@
+{
+  "generated_at": "2026-12-30T12:33:47.738259+00:00",
+  "count": 30,
+  "temporary_repo": "loadtest-20261230",
+  "runner_id": "runner-cpu-1",
+  "configured_capacity": 2,
+  "submission_failures": [],
+  "summary": {
+    "submitted": 30,
+    "push_accepted": 30,
+    "runs_created": 30,
+    "terminal": 30,
+    "success": 30,
+    "failed": 0,
+    "cancelled": 0,
+    "queue_p50_seconds": 27.0,
+    "queue_p95_seconds": 54.0,
+    "queue_max_seconds": 55,
+    "run_p95_seconds": 176.0,
+    "run_max_seconds": 176
+  },
+  "runs": [
+    {
+      "run_id": 240,
+      "repo_id": 193,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633795,
+      "stopped": 1798633970,
+      "queue_seconds": 0,
+      "run_seconds": 175,
+      "total_seconds": 175,
+      "commit_sha": "09f84c35869c82bddcc781d058d93794c180679a",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 241,
+      "repo_id": 185,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633797,
+      "stopped": 1798633973,
+      "queue_seconds": 2,
+      "run_seconds": 176,
+      "total_seconds": 178,
+      "commit_sha": "44cabf2e804abc50d2775d784fc4d02043a859aa",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 242,
+      "repo_id": 172,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633799,
+      "stopped": 1798633975,
+      "queue_seconds": 4,
+      "run_seconds": 176,
+      "total_seconds": 180,
+      "commit_sha": "e98dcd8eb7d53c7c8f580fa68587072d403ba08f",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 243,
+      "repo_id": 174,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633801,
+      "stopped": 1798633977,
+      "queue_seconds": 6,
+      "run_seconds": 176,
+      "total_seconds": 182,
+      "commit_sha": "b379461fd453d03a3432c151178b7f56909e7fa9",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 244,
+      "repo_id": 187,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633803,
+      "stopped": 1798633979,
+      "queue_seconds": 8,
+      "run_seconds": 176,
+      "total_seconds": 184,
+      "commit_sha": "6070d1e8919b03ff1ddca3ea984b7d3d6eefb38f",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 245,
+      "repo_id": 168,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633805,
+      "stopped": 1798633980,
+      "queue_seconds": 10,
+      "run_seconds": 175,
+      "total_seconds": 185,
+      "commit_sha": "d6a515b61da592277902292508ddcdea97674de2",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 246,
+      "repo_id": 186,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633807,
+      "stopped": 1798633983,
+      "queue_seconds": 12,
+      "run_seconds": 176,
+      "total_seconds": 188,
+      "commit_sha": "0e5a46e8143a7f37ae9075259eaef0ea8a4b302e",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 247,
+      "repo_id": 167,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633809,
+      "stopped": 1798633985,
+      "queue_seconds": 14,
+      "run_seconds": 176,
+      "total_seconds": 190,
+      "commit_sha": "8519528c588e68272abea6a2b9656112ebae7683",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 248,
+      "repo_id": 195,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633811,
+      "stopped": 1798633985,
+      "queue_seconds": 16,
+      "run_seconds": 174,
+      "total_seconds": 190,
+      "commit_sha": "df0ec171cbb5c30f0434a775d0692d836aba407d",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 249,
+      "repo_id": 189,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633813,
+      "stopped": 1798633987,
+      "queue_seconds": 18,
+      "run_seconds": 174,
+      "total_seconds": 192,
+      "commit_sha": "26b0a20504f2fce2df1c3e1f39f0c47ddfabdf26",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 250,
+      "repo_id": 175,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633814,
+      "stopped": 1798633989,
+      "queue_seconds": 19,
+      "run_seconds": 175,
+      "total_seconds": 194,
+      "commit_sha": "b6463f35dffe2be8010d30f7228d53eaeefedd6d",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 251,
+      "repo_id": 177,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633816,
+      "stopped": 1798633991,
+      "queue_seconds": 21,
+      "run_seconds": 175,
+      "total_seconds": 196,
+      "commit_sha": "a72f90fff2edf1a96fe1739c6c7471a92bfa78b4",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 252,
+      "repo_id": 182,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633818,
+      "stopped": 1798633993,
+      "queue_seconds": 23,
+      "run_seconds": 175,
+      "total_seconds": 198,
+      "commit_sha": "4ef38a714c978172d7c5abde3b12c07d5a5900d0",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 253,
+      "repo_id": 173,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633820,
+      "stopped": 1798633995,
+      "queue_seconds": 25,
+      "run_seconds": 175,
+      "total_seconds": 200,
+      "commit_sha": "7c8d0857abe633bbfed27d5fc03cbe7fca745dd3",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 254,
+      "repo_id": 181,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633822,
+      "stopped": 1798633997,
+      "queue_seconds": 27,
+      "run_seconds": 175,
+      "total_seconds": 202,
+      "commit_sha": "ed53b99a2752683c63b8ccbe435074b4b348020f",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 255,
+      "repo_id": 170,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633824,
+      "stopped": 1798633999,
+      "queue_seconds": 29,
+      "run_seconds": 175,
+      "total_seconds": 204,
+      "commit_sha": "b29ce4d9feb76ec4a57296e049f70c351cb2f436",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 256,
+      "repo_id": 184,
+      "status": 1,
+      "created": 1798633795,
+      "started": 1798633826,
+      "stopped": 1798634001,
+      "queue_seconds": 31,
+      "run_seconds": 175,
+      "total_seconds": 206,
+      "commit_sha": "2557c47123a91db9c39efece89fa6f3180c96232",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 257,
+      "repo_id": 171,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633828,
+      "stopped": 1798634003,
+      "queue_seconds": 32,
+      "run_seconds": 175,
+      "total_seconds": 207,
+      "commit_sha": "097f66fc9c60026a94d4b7942a050818dd0766fc",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 258,
+      "repo_id": 194,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633830,
+      "stopped": 1798634005,
+      "queue_seconds": 34,
+      "run_seconds": 175,
+      "total_seconds": 209,
+      "commit_sha": "d7815ec2132a2d3524351d100d426d7137cc884f",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 259,
+      "repo_id": 191,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633832,
+      "stopped": 1798634007,
+      "queue_seconds": 36,
+      "run_seconds": 175,
+      "total_seconds": 211,
+      "commit_sha": "b0b2d2d986e56592bf5013daf89754eae1ce04f6",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 260,
+      "repo_id": 183,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633834,
+      "stopped": 1798634010,
+      "queue_seconds": 38,
+      "run_seconds": 176,
+      "total_seconds": 214,
+      "commit_sha": "b010158d0d7fbac328313367f2e67e498999d200",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 261,
+      "repo_id": 166,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633836,
+      "stopped": 1798634011,
+      "queue_seconds": 40,
+      "run_seconds": 175,
+      "total_seconds": 215,
+      "commit_sha": "9dc6f60b1c83b249a4e1bef0d1e8ef68f0993226",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 262,
+      "repo_id": 178,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633838,
+      "stopped": 1798634013,
+      "queue_seconds": 42,
+      "run_seconds": 175,
+      "total_seconds": 217,
+      "commit_sha": "1b60f227c2b4db5f8868b6f3982e6b4727bb1faf",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 263,
+      "repo_id": 192,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633840,
+      "stopped": 1798634015,
+      "queue_seconds": 44,
+      "run_seconds": 175,
+      "total_seconds": 219,
+      "commit_sha": "146addce608ff090062d65779ef52e56556bb451",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 264,
+      "repo_id": 179,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633842,
+      "stopped": 1798634016,
+      "queue_seconds": 46,
+      "run_seconds": 174,
+      "total_seconds": 220,
+      "commit_sha": "1ce391d13748d5ed935635d091e52ff607520561",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 265,
+      "repo_id": 180,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633844,
+      "stopped": 1798634018,
+      "queue_seconds": 48,
+      "run_seconds": 174,
+      "total_seconds": 222,
+      "commit_sha": "ece76029ef669a206fa3428966cded25670bf007",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 266,
+      "repo_id": 188,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633846,
+      "stopped": 1798634020,
+      "queue_seconds": 50,
+      "run_seconds": 174,
+      "total_seconds": 224,
+      "commit_sha": "973d7ea039c750f55dde023c2014cd12f8b2ef87",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 267,
+      "repo_id": 176,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633848,
+      "stopped": 1798634022,
+      "queue_seconds": 52,
+      "run_seconds": 174,
+      "total_seconds": 226,
+      "commit_sha": "177fffbdf54b92f45779fc506f34de6ff88fc003",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 268,
+      "repo_id": 169,
+      "status": 1,
+      "created": 1798633796,
+      "started": 1798633850,
+      "stopped": 1798634024,
+      "queue_seconds": 54,
+      "run_seconds": 174,
+      "total_seconds": 228,
+      "commit_sha": "6afa403ee16ba2201c75617d4990cda881cc18bc",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    },
+    {
+      "run_id": 269,
+      "repo_id": 190,
+      "status": 1,
+      "created": 1798633797,
+      "started": 1798633852,
+      "stopped": 1798634026,
+      "queue_seconds": 55,
+      "run_seconds": 174,
+      "total_seconds": 229,
+      "commit_sha": "90c9b2cfdd298d0352e8b21de0ffa857aa9579c3",
+      "title": "test: runner concurrent load 20261230T122952Z"
+    }
+  ],
+  "submissions": [
+    {
+      "owner": "stu230106",
+      "http": 200,
+      "started": 1798633792.624846,
+      "error": ""
+    },
+    {
+      "owner": "stu230107",
+      "http": 200,
+      "started": 1798633792.6229677,
+      "error": ""
+    },
+    {
+      "owner": "stu230108",
+      "http": 200,
+      "started": 1798633792.621769,
+      "error": ""
+    },
+    {
+      "owner": "stu230109",
+      "http": 200,
+      "started": 1798633792.6234188,
+      "error": ""
+    },
+    {
+      "owner": "stu230110",
+      "http": 200,
+      "started": 1798633792.6206028,
+      "error": ""
+    },
+    {
+      "owner": "stu230111",
+      "http": 200,
+      "started": 1798633792.6226258,
+      "error": ""
+    },
+    {
+      "owner": "stu230112",
+      "http": 200,
+      "started": 1798633792.6213431,
+      "error": ""
+    },
+    {
+      "owner": "stu230113",
+      "http": 200,
+      "started": 1798633792.6204057,
+      "error": ""
+    },
+    {
+      "owner": "stu230114",
+      "http": 200,
+      "started": 1798633792.6219904,
+      "error": ""
+    },
+    {
+      "owner": "stu230115",
+      "http": 200,
+      "started": 1798633792.623717,
+      "error": ""
+    },
+    {
+      "owner": "stu230116",
+      "http": 200,
+      "started": 1798633792.6231325,
+      "error": ""
+    },
+    {
+      "owner": "stu230117",
+      "http": 200,
+      "started": 1798633792.6221313,
+      "error": ""
+    },
+    {
+      "owner": "stu230118",
+      "http": 200,
+      "started": 1798633792.62411,
+      "error": ""
+    },
+    {
+      "owner": "stu230119",
+      "http": 200,
+      "started": 1798633792.6253283,
+      "error": ""
+    },
+    {
+      "owner": "stu230120",
+      "http": 200,
+      "started": 1798633792.623538,
+      "error": ""
+    },
+    {
+      "owner": "stu230121",
+      "http": 200,
+      "started": 1798633792.6225004,
+      "error": ""
+    },
+    {
+      "owner": "stu230122",
+      "http": 200,
+      "started": 1798633792.6216228,
+      "error": ""
+    },
+    {
+      "owner": "stu230123",
+      "http": 200,
+      "started": 1798633792.6246383,
+      "error": ""
+    },
+    {
+      "owner": "stu230124",
+      "http": 200,
+      "started": 1798633792.6239634,
+      "error": ""
+    },
+    {
+      "owner": "stu230125",
+      "http": 200,
+      "started": 1798633792.6212335,
+      "error": ""
+    },
+    {
+      "owner": "stu230126",
+      "http": 200,
+      "started": 1798633792.622766,
+      "error": ""
+    },
+    {
+      "owner": "stu230127",
+      "http": 200,
+      "started": 1798633792.6209145,
+      "error": ""
+    },
+    {
+      "owner": "stu230128",
+      "http": 200,
+      "started": 1798633792.6207633,
+      "error": ""
+    },
+    {
+      "owner": "stu230129",
+      "http": 200,
+      "started": 1798633792.6244895,
+      "error": ""
+    },
+    {
+      "owner": "stu230130",
+      "http": 200,
+      "started": 1798633792.6243374,
+      "error": ""
+    },
+    {
+      "owner": "stu230131",
+      "http": 200,
+      "started": 1798633792.6232934,
+      "error": ""
+    },
+    {
+      "owner": "stu230132",
+      "http": 200,
+      "started": 1798633792.6210587,
+      "error": ""
+    },
+    {
+      "owner": "stu230133",
+      "http": 200,
+      "started": 1798633792.621511,
+      "error": ""
+    },
+    {
+      "owner": "stu230134",
+      "http": 200,
+      "started": 1798633792.621867,
+      "error": ""
+    },
+    {
+      "owner": "stu230135",
+      "http": 200,
+      "started": 1798633792.6251497,
+      "error": ""
+    }
+  ]
+}

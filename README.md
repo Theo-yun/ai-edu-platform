@@ -13,7 +13,7 @@
 | 代码托管 Gitea + PostgreSQL，Python/C++ 仓库模板 | `deploy/compose`（Gitea + PostgreSQL + Runner）、`ci_templates/{python,cpp}`、`scripts/bootstrap_gitea.py` |
 | CI 与自动测评：持久任务队列、重试、沙箱隔离、确定性判分、「未判定」机制 | `packages/grader/`（`DockerRunner`/`EngineRunner`/`LocalRunner` + `/grade` 判分服务）、`packages/ai_edu/{grading,auto_assess}.py`（CI `workflow_run` → `assessment_jobs` 持久队列 → worker 判分/退避重试 → 幂等入库）、`deploy/Dockerfile.grader`、`scripts/{grader_selftest.py,deploy_grader.sh,verify_auto_assessment.py}`（判定一致率 100%） |
 | 编程作业派发 | `assignments` 作业定义；教师/管理员发布标题、目标仓库名、语言、截止时间和要求，查看分配/提交/测评/通过统计；学生首次点“提交代码”时门户自动从语言模板准备缺失仓库，并自动安装 push Webhook、`AI_EDU_WEBHOOK_SECRET`、`STUDENT_EMAIL`；“准备学生仓库”仅作教师排障入口 |
-| 信号接入：适配器改为 Gitea API + Webhook，幂等可重放，Gitea 逻辑与核心隔离 | `packages/adapters/gitea.py`、`packages/ai_edu/{events,signals,replay}.py`；125 个自动化测试（另含备份脚本 Shell 回归）；实时增量物化，重复投递可补齐中断派生；网页提交 noreply 邮箱经 Gitea 管理员 API 反查真实邮箱；“0 行”的证据边界见 `docs/adapter-isolation-evidence.md` |
+| 信号接入：适配器改为 Gitea API + Webhook，幂等可重放，Gitea 逻辑与核心隔离 | `packages/adapters/gitea.py`、`packages/ai_edu/{events,signals,replay}.py`；126 个自动化测试（另含备份脚本 Shell 回归）；实时增量物化，重复投递可补齐中断派生；网页提交 noreply 邮箱经 Gitea 管理员 API 反查真实邮箱；“0 行”的证据边界见 `docs/adapter-isolation-evidence.md` |
 | 正式在线考试 | `packages/ai_edu/exams.py` + `frontend/assets/exam.js`：考试窗口、限次、服务端草稿、截止自动交卷、幂等提交、成绩公布策略、文本/单选/多选/代码题型、教师发布编题、统计与 CSV 导出 | `exams` / `exam_attempts` / `exam_submissions`，前后端与浏览器端到端验证 |
 | 学习工程平台前端（门户）与 RBAC | `frontend/` 零依赖 SPA（11 个页面：总览、学习信号、事件流、代码与 CI、自动测评、在线考试、学习账号、运维与监控、用户与权限、审计日志、架构与验收；另含仓库详情 `#/repo/<owner>/<name>` 与账号详情 `#/account/<account>` 下钻页）；总览 KPI/柱状图/环图/动态项可点击下钻，下钻页支持面包屑、返回、筛选 chip 与 URL 参数同步（可刷新/分享）；SVG 趋势/占比/得分环、深浅主题、`Ctrl+K` 命令面板、详情抽屉 + JSON 高亮、CSV 导出、答题草稿与逐题判分、自动刷新；登录页 + 会话 Cookie + CSRF Token + 角色权限（学生 / 教师 / 管理员），按权限过滤导航与按钮，学生数据范围强制限定本人，管理员可管理用户与查看审计日志；经 Nginx `/portal/` 提供，调用同源 `/api/v1/*` |
 | 容器化与编排：k3s + Helm/Kustomize，滚动更新与一键回滚，SQLite→PostgreSQL 校验 | `deploy/helm/ai-edu`、`deploy/k3s`（含 Gitea/PostgreSQL/optics-vlab 清单与 NetworkPolicy）、`make replay --against` |
@@ -27,7 +27,7 @@
 ```bash
 python -m pip install -r requirements-dev.txt   # pytest / ruff / pyyaml
 make check            # 编译检查 + ruff 规范检查
-make test             # 125 个单元/接口测试
+make test             # 126 个单元/接口测试
 make seed             # 写入演示身份、考试题、Gitea 事件流
 make seed-users       # 初始化门户用户：admin / teacher / 各学生账号（随机口令只打印一次）
 make replay           # 重放派生信号并校验摘要一致

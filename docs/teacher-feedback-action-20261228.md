@@ -123,7 +123,7 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 
 ## 7. Runner 30 人并发压测
 
-**状态：已尝试，首轮因 WSL Runner 运行态异常判为无效样本，待稳定后重跑。**
+**状态：已完成有效 30 人并发压测（2026-12-30）。**
 
 验收目标：
 
@@ -146,6 +146,16 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 - 重跑前置条件：先确认 Runner 能正常完成一次模板仓库运行，再重新执行同一脚本。
 
 随后按计划执行 1 个仓库的单次恢复验证（`stu230106/runner-smoke-20261230`）：push 接受并创建 1 条 action_run，Runner 分配 1 个 lint task，但 WSL 环境再次重置，仍未创建作业容器、0 条终态。该临时仓库已删除。因此当前阻塞已确认与 30 并发无关，单任务也无法稳定执行，需先修复 WSL/Runner 运行态后再重跑容量测试。
+
+根因修复与最终有效结果：
+
+- 根因一：重启 Runner 与压测脚本在不同 WSL 实例；脚本新增 `--restart-runner`，在同实例内重启 Runner 后执行。
+- 根因二：原 Runner 镜像未预装 Ruff、pytest、coverage、build，每作业在线安装且 `force_pull=true`；使用 13 个离线 Linux wheels 构建 `ai-edu/runner-python:local`，在 `--network=none` 下验证依赖可用，Runner 改为本地镜像并关闭强制拉取。
+- Python 模板改为 `python3 -m build --wheel --no-isolation`，利用预装 setuptools/wheel，避免隔离构建再次联网。
+- 单次验证：1/1 提交成功，排队 3 秒、运行 13 秒、终态 success。
+- 正式 30 人并发：30/30 同刻 push 接受，30 条 action_run 全部进入终态，30 成功、0 失败、0 取消。
+- 排队 P50=27 秒、P95=54 秒、最大=55 秒；单次运行 P95=176 秒、最大=176 秒。排队 P95 低于此前轻量试点约 60 秒，且本次是 30 人同时提交的更严格场景。
+- 有效报告：`reports/pilot/runner-load-30-20261230.json`；单次报告：`reports/pilot/runner-smoke-20261230.json`；30 个临时仓库已清理。
 
 ## 8. 班级管理限制
 
