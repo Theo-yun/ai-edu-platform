@@ -20,6 +20,16 @@
     "temporary_repositories_deleted": 30,
     "database_backup": "/home/edu/ai-edu-platform/backups/runner-loadtest30-20261230T111808Z/ai_edu_before.dump"
   },
+  "single_smoke_revalidation": {
+    "repository": "stu230106/runner-smoke-20261230",
+    "push_accepted": 1,
+    "action_run_created": 1,
+    "lint_task_assigned": 1,
+    "job_container_created": 0,
+    "terminal": 0,
+    "result": "failed_same_runner_runtime_issue",
+    "temporary_repository_deleted": true
+  },
   "follow_up": [
     "Stabilize WSL/Docker runner runtime before rerunning",
     "Confirm runner can execute one normal template run end-to-end",

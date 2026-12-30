@@ -145,6 +145,8 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 - 无效尝试证据：`reports/pilot/runner-load-30-20261230-attempt.json`；
 - 重跑前置条件：先确认 Runner 能正常完成一次模板仓库运行，再重新执行同一脚本。
 
+随后按计划执行 1 个仓库的单次恢复验证（`stu230106/runner-smoke-20261230`）：push 接受并创建 1 条 action_run，Runner 分配 1 个 lint task，但 WSL 环境再次重置，仍未创建作业容器、0 条终态。该临时仓库已删除。因此当前阻塞已确认与 30 并发无关，单任务也无法稳定执行，需先修复 WSL/Runner 运行态后再重跑容量测试。
+
 ## 8. 班级管理限制
 
 **状态：决定不再开发，写入论文不足与展望。**
