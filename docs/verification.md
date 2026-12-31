@@ -11,7 +11,7 @@
 | --- | --- | --- |
 | Python 语法 | `python -m compileall -q packages tests scripts services` | 通过 |
 | Ruff | `python -m ruff check packages tests scripts services` | 全部通过 |
-| 自动化测试 | `python -m pytest` | **126 passed** |
+| 自动化测试 | `python -m pytest` | **129 passed** |
 | 备份脚本回归 | `wsl bash tests/backup_crypto_test.sh` 或 Linux `make backup-scripts-test` | 通过（age 加密/恢复/演练、明文兼容、失败清理） |
 | 前端核心回归 | `node tests/frontend_core_test.js` | 通过（草稿隔离、CSV 注入防护、网络错误转换、考试路由 fail-closed、仓库外链走门户校验） |
 | 部署/工作流解析 | YAML 解析 + `helm template` + `kubectl kustomize` | 通过 |
@@ -104,12 +104,13 @@
 42. Runner 30 人并发压测有效完成：修复跨 WSL 实例重启 Runner 问题，新增 `--restart-runner` 同实例执行；用 13 个离线 Linux wheels 构建 `ai-edu/runner-python:local`，`--network=none` 验证 Ruff/pytest/coverage/build/setuptools 可用；Runner labels 切换本地镜像并设 `force_pull=false`；Python 模板 wheel 构建改为 `--no-isolation`。单次验证排队 3 秒、运行 13 秒、success。正式 30 人 barrier 压测：push 30/30 接受、action_run 30 条、终态 30 条、成功 30/30、失败 0/取消 0；排队 P50=27s、P95=54s、最大55s，运行 P95=176s、最大176s。报告 `reports/pilot/runner-load-30-20261230.json` 与 `runner-smoke-20261230.json`；临时仓库已清理。此前无效尝试证据保留为基础设施问题排查记录，不混入容量统计。
 43. 六条核心告警逐条演练：`HostMemoryPressure`、`HostCPUSaturation`、`ContainerMemoryHigh`、`MonitoringTargetDown`、`BackupMetricMissing`、`ExamOverdueBacklog` 均完成真实 firing → 钉钉送达 → 恢复 inactive → 钉钉 resolved。前五类中的资源规则使用阈值注入，目标离线实际停止 node-exporter，备份缺失实际移走 textfile 指标；演练后全部规则恢复原值，Prometheus 活动告警为 0。每条第 4 张截图，共 24 张，证据 `reports/security-evidence/monitor-drills-20261230/`。
 44. 门户监控摘要四场景视觉验收：管理员真实登录 `#/ops`，完成宽屏浅色 2554×1405、宽屏深色 2521×1422、窄屏浅色 646×1297、窄屏深色 813×1335 四场景截图；检查目标/规则/告警卡片、备份与主机资源、换行、横向溢出和深色对比度。证据 `reports/security-evidence/portal-monitor-ui-20261230/`。
+45. 恢复重放闭环与真实 age 复核：定位旧演练 `replay_consistent=false` 是 Compose 在缺少运行 `.env` 时返回 1、旧脚本将执行异常误归类为派生不一致；修复为重放直接定位运行容器、容器内只替换库名、主机 DSN 组件编码、捕获重放输出、区分退出码 0/1/2，并在不一致时列出缺失/额外/字段变更记录。真实 age v1.2.1 重跑结果：RTO 8 秒、RPO 9 秒，287/287 events、235/235 signals、56/56 identities、52/52 skips，摘要一致，`replay_consistent="true"`、`replay_exit_code=0`、`replay_error=null`；证据 `reports/security-evidence/age-restore-20261231/`。RTO 仅含建库与 `pg_restore`，RPO 是归档 mtime 到测量时刻的代理量，数值只适用于本次约 1.39 MB 演示库。
 
 ## 5. 明确未覆盖或不可外推的边界
 
 - **真实班级长期运营**：当前账号/仓库/提交为仿真试点；没有完整学期的真实运营数据。
 - **本轮运行打磨为部分部署**：增量物化及其依赖、仓库外链修复已同步到 WSL、重建 `ai-edu` 并复验，`demo_check.sh` 为 37/37；备份加密、旧考试页删除和 Grafana 队列面板仍只在 Windows 交付分支完成代码/脚本验证，尚未同步运行栈。最终交付前仍需对这三项做实际部署复验。
-- **真实 `age` 恢复边界**：2026-12-30 已用真实 `age` v1.2.1 完成 `.dump.age` 加密、校验、解密与临时库恢复，RTO/RPO 8 秒且关键表行数一致；演练报告 `replay_consistent=false`，而源库 replay 为一致，后续仍需定位恢复库重放差异。私钥为一次性临时密钥并已清理，生产仍需使用正式离线密钥重新演练与保管。
+- **真实 `age` 恢复边界**：2026-12-31（UTC）已用真实 `age` v1.2.1 完成 `.dump.age` 加密、校验、解密、临时库恢复和恢复库重放；RTO 8 秒、RPO 9 秒，关键表行数一致，`replay_consistent="true"`。当前 RTO 不含校验、解密、重放、清理和真实切换，RPO 按归档 mtime 代理计算，且只针对本次约 1.39 MB 演示库。一次性私钥已清理，生产仍需使用正式离线密钥重新演练与保管。
 - **真实试点工具已准备但未见真实数据**：分库、队列、备份扩展与导出脚本均已验证；真实班级执行后仍需按 `docs/pilot-data-guide.md` 归档授权与最终样本口径。
 - **学期可用率 ≥99.5%**：短期仪表盘数字只能证明监控有效，不能替代完整学期观测。
 - **校内服务器实际落地**：k3s 演练在 WSL2 单节点完成；校内物理/虚拟机长期运行需现场部署。

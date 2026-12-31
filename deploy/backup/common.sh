@@ -59,3 +59,9 @@ backup_remove_file() {
     rm -f "$path"
   fi
 }
+
+backup_urlencode() {
+  # 将用户名、密码或库名按 URI 组件编码，避免 @ : / ? # % 等字符破坏 PostgreSQL DSN。
+  AI_EDU_BACKUP_URI_VALUE="$1" python3 -c \
+    'import os, urllib.parse; print(urllib.parse.quote(os.environ["AI_EDU_BACKUP_URI_VALUE"], safe=""))'
+}

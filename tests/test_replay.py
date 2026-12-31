@@ -1,7 +1,9 @@
 """重放一致性与“SQLite → PostgreSQL”迁移校验（同构双 SQLite 模拟跨库比对）。"""
 
+import json
+
 from packages.ai_edu.events import EVENT_CI_COMPLETED, EVENT_COMMIT_PUSHED, Event, ingest_events
-from packages.ai_edu.replay import digest_from_events, replay
+from packages.ai_edu.replay import digest_from_events, main, replay, with_database_name
 from packages.ai_edu.signals import materialize, signal_digest
 
 
@@ -55,6 +57,46 @@ def test_tampered_derived_table_detected_and_repaired(db):
     assert signal_digest(db)["digest"] != good
     report = replay(db)
     assert report["after"]["digest"] == good
+
+
+def test_replay_reports_specific_record_and_field_differences(db):
+    _seed(db)
+    materialize(db)
+    target = db.query_one("SELECT signal_id FROM signals WHERE signal_type = 'code_commit' ORDER BY signal_id LIMIT 1")
+    db.execute("UPDATE signals SET account = 'wrong-account' WHERE signal_id = ?", [target["signal_id"]])
+
+    report = replay(db)
+
+    signals = report["differences"]["before"]["signals"]
+    assert signals["changed_count"] == 1
+    assert signals["changed"][0]["id"] == target["signal_id"]
+    assert set(signals["changed"][0]["fields"]) == {"account"}
+    assert signals["changed"][0]["fields"]["account"]["stored"] == "wrong-account"
+    assert report["differences"]["after"]["signals"]["changed_count"] == 0
+
+
+def test_replay_cli_separates_inconsistency_from_operational_error(db, capsys):
+    _seed(db)
+    materialize(db)
+    db.execute("DELETE FROM signals WHERE signal_type = 'build_test'")
+
+    assert main(["--db", db.url]) == 1
+    inconsistent = json.loads(capsys.readouterr().out)
+    assert inconsistent["mode"] == "replay"
+    assert inconsistent["ok"] is False
+    assert inconsistent["differences"]["before"]["signals"]["missing_count"] == 1
+
+    assert main(["--database-name", "not-a-valid-name"]) == 2
+    failed = json.loads(capsys.readouterr().out)
+    assert failed["ok"] is False
+    assert failed["error"]["type"] == "ValueError"
+    assert failed["error"]["message"]
+
+
+def test_with_database_name_preserves_encoded_credentials_and_query():
+    dsn = "postgresql://ai_edu:p%40ss%3Aword@postgres:5432/ai_edu?sslmode=disable"
+    result = with_database_name(dsn, "ai_edu_drill_20261231")
+    assert result == "postgresql://ai_edu:p%40ss%3Aword@postgres:5432/ai_edu_drill_20261231?sslmode=disable"
 
 
 def test_migration_compare_between_two_databases(db, tmp_path):

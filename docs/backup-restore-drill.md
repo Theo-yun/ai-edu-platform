@@ -79,3 +79,26 @@ deploy/backup/drill.sh
 > 上述历史演练发生在加入 `age` 选项前，报告中尚无 `encrypted` 字段；新脚本生成的报告会明确记录该字段。
 
 > 脚本输出的 JSON 已包含 `rto_seconds`、`rpo_seconds`、`rows_match`、`replay_consistent`，如实粘贴/引用即可，不改写实测数字。
+
+### 3.1 RTO 与 RPO 的当前计算口径
+
+RTO 是演练脚本在完成解密之后，从 `CREATE DATABASE` 开始到 `pg_restore` 结束的整秒差值。当前数字不包含 SHA-256 校验、age 解密、恢复后的行数核对、重放和清理，也不包含真实故障切换、DNS 切换与业务验收，因此它是“临时库数据恢复耗时”，不是完整业务恢复时间。
+
+RPO 是演练测量时刻减去加密备份文件 mtime 的整秒差值。备份文件 mtime 只是归档落盘时间的时间代理，不是数据库最后一条已提交业务事件的时间，因此当前值不是严格的数据零丢失窗口。若论文需要业务 RPO，应补充 `pg_current_wal_lsn()` / 恢复点、WAL 归档和最后一次业务事件时间的测量。
+
+### 3.2 2026-12-31 真实 age 复核结果
+
+2026-12-30 初次真实 age 演练的 `replay_consistent=false` 已定位为脚本误分类：交付目录没有运行环境 `.env` 时，旧调用让 Compose 在插值阶段返回 1，重放程序并未运行；旧脚本又把所有退出码 1 都当成派生结果不一致。修复后直接定位运行中的 `ai-edu` 容器，由容器自身配置构造临时库连接，并区分“正常不一致（退出码 1 且 JSON `ok=false`）”与“连接或执行异常（退出码 2/其他）”。
+
+2026-12-31 使用新的离线临时密钥重新完成真实 `.dump.age` 演练，结果见 `reports/security-evidence/age-restore-20261231/`：
+
+| 字段 | 结果 |
+| --- | --- |
+| 加密与 SHA-256 | `encrypted=true`；1,389,888 B；SHA-256 校验通过 |
+| RTO / RPO | 8 秒 / 9 秒 |
+| events / signals / identities | 287/287、235/235、56/56 |
+| identity_skips | 52/52 |
+| `replay_consistent` | `"true"`（`replay_exit_code=0`、`replay_error=null`） |
+| 摘要与差异 | 重放前后及期望摘要相同；缺失、额外、字段变更均为 0 |
+
+上述数值只描述本次约 1.39 MB 的小规模演示数据与本机 WSL2 环境，不外推到生产或长期运行。一次因 `docker exec -T` 参数不兼容而返回 125 的无效启动保留在 `reports/security-evidence/age-restore-20261231-attempt1/`，该次被正确标为 `skipped`，不纳入恢复结论。

@@ -1,0 +1,26 @@
+ai_edu_20261231T161826Z.dump.age: OK
+[drill] decrypting age archive to temporary file
+CREATE DATABASE
+DROP DATABASE
+{
+  "timestamp_utc": "20261231161826",
+  "backup_file": "/tmp/ai-edu-age-rerun.BK7Kzw/backups/ai_edu_20261231T161826Z.dump.age",
+  "encrypted": true,
+  "measurement": {"rto_seconds": 9, "rpo_seconds": 9},
+  "measurement_definitions": {
+    "rto": "elapsed whole seconds from CREATE DATABASE through pg_restore completion; excludes checksum verification, age decryption, post-restore checks and cleanup",
+    "rpo": "elapsed whole seconds from the backup archive mtime to the drill measurement time; this is not the last committed business-event timestamp"
+  },
+  "targets": {"rto_seconds": 1800, "rpo_seconds": 86400},
+  "meets_target": true,
+  "row_counts": {
+    "events": {"source": 287, "restored": 287},
+    "signals": {"source": 235, "restored": 235},
+    "identities": {"source": 56, "restored": 56}
+  },
+  "rows_match": true,
+  "replay_consistent": "skipped",
+  "replay_backend": "container:ai-edu",
+  "replay_exit_code": 125,
+  "replay_error": "exit_code_125"
+}

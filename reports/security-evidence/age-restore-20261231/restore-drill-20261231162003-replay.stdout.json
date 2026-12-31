@@ -1,0 +1,66 @@
+{
+  "ok": true,
+  "before": {
+    "digest": "67c1688a8964ab06166be93b0c5942ec9fd38dc469dcdf03505b34dc485d419c",
+    "signals": 235,
+    "skips": 52,
+    "code_commit": 177,
+    "build_test": 58
+  },
+  "after": {
+    "digest": "67c1688a8964ab06166be93b0c5942ec9fd38dc469dcdf03505b34dc485d419c",
+    "signals": 235,
+    "skips": 52,
+    "code_commit": 177,
+    "build_test": 58
+  },
+  "expected": {
+    "digest": "67c1688a8964ab06166be93b0c5942ec9fd38dc469dcdf03505b34dc485d419c",
+    "signals": 235,
+    "skips": 52,
+    "events": 287
+  },
+  "differences": {
+    "before": {
+      "signals": {
+        "missing_count": 0,
+        "unexpected_count": 0,
+        "changed_count": 0,
+        "missing_ids": [],
+        "unexpected_ids": [],
+        "changed": [],
+        "truncated": false
+      },
+      "skips": {
+        "missing_count": 0,
+        "unexpected_count": 0,
+        "changed_count": 0,
+        "missing_ids": [],
+        "unexpected_ids": [],
+        "changed": [],
+        "truncated": false
+      }
+    },
+    "after": {
+      "signals": {
+        "missing_count": 0,
+        "unexpected_count": 0,
+        "changed_count": 0,
+        "missing_ids": [],
+        "unexpected_ids": [],
+        "changed": [],
+        "truncated": false
+      },
+      "skips": {
+        "missing_count": 0,
+        "unexpected_count": 0,
+        "changed_count": 0,
+        "missing_ids": [],
+        "unexpected_ids": [],
+        "changed": [],
+        "truncated": false
+      }
+    }
+  },
+  "mode": "replay"
+}

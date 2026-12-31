@@ -107,11 +107,45 @@ EOF
 
 cat > "${STUB_DIR}/python3" <<'EOF'
 #!/usr/bin/env bash
-exit 2
+if [[ "${1:-}" == "-c" && "${2:-}" == "import psycopg" ]]; then
+  exit 2
+fi
+exec /usr/bin/python3 "$@"
 EOF
 
 cat > "${STUB_DIR}/docker" <<'EOF'
 #!/usr/bin/env bash
+set -euo pipefail
+if [[ "${1:-}" == "ps" ]]; then
+  echo "fake-ai-edu-container"
+  exit 0
+fi
+if [[ "${1:-}" == "exec" ]]; then
+  for argument in "$@"; do
+    if [[ "$argument" == "-T" ]]; then
+      echo "docker exec does not accept Compose's -T option" >&2
+      exit 125
+    fi
+  done
+  case "${FAKE_DOCKER_MODE:-error}" in
+    success)
+      printf '%s\n' '{"mode":"replay","ok":true}'
+      exit 0
+      ;;
+    inconsistent)
+      printf '%s\n' '{"mode":"replay","ok":false}'
+      exit 1
+      ;;
+    invalid_output)
+      echo "not-json"
+      exit 1
+      ;;
+    *)
+      echo "simulated docker exec failure" >&2
+      exit 2
+      ;;
+  esac
+fi
 exit 2
 EOF
 chmod +x "${STUB_DIR}/pg_dump" "${STUB_DIR}/pg_restore" "${STUB_DIR}/psql" \
@@ -169,12 +203,52 @@ env PATH="$BASE_PATH" \
   TMPDIR="$TMP_ROOT" \
   FAKE_PG_RESTORE_LOG="$RESTORE_LOG" \
   bash "${ROOT_DIR}/deploy/backup/drill.sh" --report-dir "$REPORT_DIR" > "${WORK_DIR}/drill.out"
-REPORT_FILE="$(find "$REPORT_DIR" -maxdepth 1 -type f -name 'restore-drill-*.json' -print -quit)"
+REPORT_FILE="$(find "$REPORT_DIR" -maxdepth 1 -type f -name 'restore-drill-*.json' ! -name '*-replay.stdout.json' -print -quit)"
 [[ -n "$REPORT_FILE" ]]
 grep -q '"encrypted": true' "$REPORT_FILE"
 grep -q '"rows_match": true' "$REPORT_FILE"
 grep -q '"replay_consistent": "skipped"' "$REPORT_FILE"
+grep -q '"replay_exit_code": 2' "$REPORT_FILE"
+grep -q '"replay_error": "exit_code_2"' "$REPORT_FILE"
 [[ -z "$(find "$TMP_ROOT" -type f -print -quit)" ]]
+
+# 容器内重放成功、真实不一致、异常输出三种状态不能混写。
+REPORT_DIR_OK="${WORK_DIR}/reports-ok"
+env PATH="$BASE_PATH" \
+  BACKUP_DIR="$OFFSITE_DIR" \
+  BACKUP_AGE_IDENTITY_FILE="$IDENTITY_FILE" \
+  PGHOST=127.0.0.1 PGUSER=ai_edu PGPASSWORD=test \
+  TMPDIR="$TMP_ROOT" FAKE_PG_RESTORE_LOG="$RESTORE_LOG" FAKE_DOCKER_MODE=success \
+  bash "${ROOT_DIR}/deploy/backup/drill.sh" --report-dir "$REPORT_DIR_OK" > "${WORK_DIR}/drill-ok.out"
+REPORT_OK="$(find "$REPORT_DIR_OK" -maxdepth 1 -type f -name 'restore-drill-*.json' ! -name '*-replay.stdout.json' -print -quit)"
+grep -q '"replay_consistent": "true"' "$REPORT_OK"
+grep -q '"replay_exit_code": 0' "$REPORT_OK"
+grep -q '"replay_error": null' "$REPORT_OK"
+grep -q '"ok":true' "$(find "$REPORT_DIR_OK" -maxdepth 1 -type f -name '*-replay.stdout.json' -print -quit)"
+
+REPORT_DIR_BAD="${WORK_DIR}/reports-bad"
+env PATH="$BASE_PATH" \
+  BACKUP_DIR="$OFFSITE_DIR" \
+  BACKUP_AGE_IDENTITY_FILE="$IDENTITY_FILE" \
+  PGHOST=127.0.0.1 PGUSER=ai_edu PGPASSWORD=test \
+  TMPDIR="$TMP_ROOT" FAKE_PG_RESTORE_LOG="$RESTORE_LOG" FAKE_DOCKER_MODE=inconsistent \
+  bash "${ROOT_DIR}/deploy/backup/drill.sh" --report-dir "$REPORT_DIR_BAD" > "${WORK_DIR}/drill-bad.out"
+REPORT_BAD="$(find "$REPORT_DIR_BAD" -maxdepth 1 -type f -name 'restore-drill-*.json' ! -name '*-replay.stdout.json' -print -quit)"
+grep -q '"replay_consistent": "false"' "$REPORT_BAD"
+grep -q '"replay_exit_code": 1' "$REPORT_BAD"
+grep -q '"replay_error": null' "$REPORT_BAD"
+
+REPORT_DIR_INVALID="${WORK_DIR}/reports-invalid"
+env PATH="$BASE_PATH" \
+  BACKUP_DIR="$OFFSITE_DIR" \
+  BACKUP_AGE_IDENTITY_FILE="$IDENTITY_FILE" \
+  PGHOST=127.0.0.1 PGUSER=ai_edu PGPASSWORD=test \
+  TMPDIR="$TMP_ROOT" FAKE_PG_RESTORE_LOG="$RESTORE_LOG" FAKE_DOCKER_MODE=invalid_output \
+  bash "${ROOT_DIR}/deploy/backup/drill.sh" --report-dir "$REPORT_DIR_INVALID" > "${WORK_DIR}/drill-invalid.out"
+REPORT_INVALID="$(find "$REPORT_DIR_INVALID" -maxdepth 1 -type f -name 'restore-drill-*.json' ! -name '*-replay.stdout.json' -print -quit)"
+grep -q '"replay_consistent": "skipped"' "$REPORT_INVALID"
+grep -q '"replay_exit_code": 1' "$REPORT_INVALID"
+grep -q '"replay_error": "invalid_replay_output"' "$REPORT_INVALID"
 
 # 默认 none 仍生成原有明文 .dump，确保旧部署无需修改即可升级。
 PLAIN_BACKUP_DIR="${WORK_DIR}/backup-plain"

@@ -1,0 +1,2 @@
+[backup] 2026-12-31T16:18:26Z start dump -> /tmp/ai-edu-age-rerun.BK7Kzw/backups/ai_edu_20261231T161826Z.dump.age (encryption=age)
+[backup] ok file=/tmp/ai-edu-age-rerun.BK7Kzw/backups/ai_edu_20261231T161826Z.dump.age sha256=8db903bd8612e4501b5cad8510409426015365bf93f01b84be9afb775c58d409 size=1389888B gitea_size=0B encrypted=true duration=0s

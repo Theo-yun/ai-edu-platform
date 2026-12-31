@@ -35,7 +35,7 @@
 
 ## 3. 生产环境与 `age` 恢复
 
-**部署边界：已明确；真实 age 演练：已完成（2026-12-30）。**
+**部署边界：已明确；真实 age 演练与恢复库重放：已闭环（2026-12-31 UTC）。**
 
 - 当前部署形态为 WSL2 单机 Docker Compose；
 - k3s 为单节点工程演练，不等同校内正式生产环境；
@@ -43,8 +43,10 @@
 - 备份脚本、加密模式、恢复脚本和自动演练路径已有自动化回归；
 - 真实 `age` v1.2.1 已从官方 release 下载并安装到 WSL 用户目录；
 - 使用临时离线密钥执行真实加密备份与恢复演练，密钥和归档在演练后清理且未进入 Git；
-- 报告 `reports/generated/restore-drill-20261230110445.json`：`encrypted=true`，SHA-256 校验通过，RTO 8 秒、RPO 8 秒，events 97/97、signals 47/47、identities 56/56，`rows_match=true`；
-- 报告中的 `replay_consistent=false` 如实保留；同一时刻对运行源库执行 `python -m packages.ai_edu.replay` 返回 `ok=true`、前后 digest 一致（47 signals、50 skips、97 events），因此恢复演练的“行数恢复”已验证，自动重放一致性仍应作为后续排查项，不写成全绿。
+- 2026-12-30 首次真实 age 报告 `reports/security-evidence/age-restore-20261230/restore-drill.json` 的 `replay_consistent=false` 已查明不是数据派生不一致：旧脚本从缺少运行 `.env` 的交付目录调用 Compose，配置插值失败返回 1，重放未执行；旧逻辑又把任意退出码 1 写成 false。
+- 已修复容器定位、URI 组件编码、退出码分类、异常输出保留和逐记录差异报告。只有程序正常输出 JSON、退出码 1 且 `ok=false` 才写 `"false"`；连接/执行异常写 `"skipped"` 并保留 `replay_exit_code` 与 `replay_error`。
+- 2026-12-31 UTC 重新以一次性离线密钥执行真实 `.dump.age` 备份、SHA-256、解密、临时库恢复、重放和清理：`encrypted=true`，RTO 8 秒、RPO 9 秒，events 287/287、signals 235/235、identities 56/56、identity_skips 52/52，`rows_match=true`，`replay_consistent="true"`、`replay_exit_code=0`、`replay_error=null`，重放前后摘要同为 `67c1688a8964ab06166be93b0c5942ec9fd38dc469dcdf03505b34dc485d419c`，缺失/额外/字段变更均为 0。证据：`reports/security-evidence/age-restore-20261231/`。
+- RTO 当前只计 `CREATE DATABASE` 到 `pg_restore` 完成的整秒，不含校验、解密、恢复后验证、清理和真实切换；RPO 当前是测量时刻减去归档 mtime，不是最后一次业务提交时间。8 秒/9 秒只适用于本次约 1.39 MB 的演示库，不能外推到生产。
 
 真实演练完成标准：
 
@@ -158,7 +160,7 @@ Watchdog 始终 firing，经 Alertmanager 发送到外部心跳平台；外部�
 - Python 模板改为 `python3 -m build --wheel --no-isolation`，利用预装 setuptools/wheel，避免隔离构建再次联网。
 - 单次验证：1/1 提交成功，排队 3 秒、运行 13 秒、终态 success。
 - 正式 30 人并发：30/30 同刻 push 接受，30 条 action_run 全部进入终态，30 成功、0 失败、0 取消。
-- 排队 P50=27 秒、P95=54 秒、最大=55 秒；单次运行 P95=176 秒、最大=176 秒。排队 P95 低于此前轻量试点约 60 秒，且本次是 30 人同时提交的更严格场景。
+- 排队 P50=27 秒、P95=54 秒、最大=55 秒；单次运行时长 P95=176 秒、最大=176 秒。运行时长从 run 创建到结束计时，包含各作业之间的等待，以及 `lint`、`test`、`assess`、`report-ci-result` 作业串行执行，不能与纯命令执行耗时混同。排队 P95 低于此前轻量试点约 60 秒，且本次是 30 人同时提交的更严格场景。
 - 有效报告：`reports/pilot/runner-load-30-20261230.json`；单次报告：`reports/pilot/runner-smoke-20261230.json`；30 个临时仓库已清理。
 
 ## 8. 班级管理限制

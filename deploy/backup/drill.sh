@@ -84,28 +84,72 @@ RPO=$((NOW_TS - FILE_TS))
 # 主机 python3 未安装 psycopg 时，回退到 ai-edu 容器内执行（镜像已带 psycopg 且与 postgres 同网络）
 REPLAY_OK="skipped"
 REPLAY_BACKEND="none"
+REPLAY_EXIT_CODE="null"
+REPLAY_ERROR="null"
 if command -v python3 >/dev/null 2>&1 && [[ -f "${ROOT_DIR}/packages/ai_edu/replay.py" ]]; then
+  REPLAY_STDOUT="${REPORT_DIR}/restore-drill-${STAMP}-replay.stdout.json"
+  REPLAY_STDERR="${REPORT_DIR}/restore-drill-${STAMP}-replay.stderr.log"
+  : > "$REPLAY_STDOUT"
+  : > "$REPLAY_STDERR"
   set +e
-  DRILL_URL="postgresql://${PGUSER}:${PGPASSWORD}@${PGHOST}:${PGPORT}/${DRILL_DB}"
   rc=2
   if python3 -c "import psycopg" >/dev/null 2>&1; then
-    (cd "$ROOT_DIR" && PYTHONPATH=. python3 -m packages.ai_edu.replay --db "$DRILL_URL" >/dev/null 2>&1)
+    ENCODED_USER="$(backup_urlencode "$PGUSER")"
+    ENCODED_PASSWORD="$(backup_urlencode "$PGPASSWORD")"
+    ENCODED_DB="$(backup_urlencode "$DRILL_DB")"
+    DRILL_URL="postgresql://${ENCODED_USER}:${ENCODED_PASSWORD}@${PGHOST}:${PGPORT}/${ENCODED_DB}"
+    (cd "$ROOT_DIR" && PYTHONPATH=. python3 -m packages.ai_edu.replay --db "$DRILL_URL") \
+      > "$REPLAY_STDOUT" 2> "$REPLAY_STDERR"
     rc=$?
     REPLAY_BACKEND="host"
-  elif command -v docker >/dev/null 2>&1 && [[ -f "${ROOT_DIR}/deploy/compose/docker-compose.yml" ]]; then
-    # 容器内访问宿主机 127.0.0.1 指向容器自身，需改用 Compose 网络内的服务名 postgres
-    DRILL_URL_CONTAINER="postgresql://${PGUSER}:${PGPASSWORD}@postgres:5432/${DRILL_DB}"
-    docker compose -f "${ROOT_DIR}/deploy/compose/docker-compose.yml" exec -T ai-edu \
-      python -m packages.ai_edu.replay --db "$DRILL_URL_CONTAINER" >/dev/null 2>&1
-    rc=$?
-    REPLAY_BACKEND="container:ai-edu"
+  elif command -v docker >/dev/null 2>&1; then
+    # 直接定位正在运行的 Compose 服务，不依赖脚本所在目录是否存在 .env。
+    REPLAY_CONTAINER="$(docker ps -q \
+      --filter label=com.docker.compose.project=ai-edu \
+      --filter label=com.docker.compose.service=ai-edu | head -n1)"
+    if [[ -n "$REPLAY_CONTAINER" ]]; then
+      # 凭据由 ai-edu 容器从 AI_EDU_DB_URL 自行读取，只替换数据库名，避免暴露命令行密码。
+      docker exec "$REPLAY_CONTAINER" \
+        python -m packages.ai_edu.replay --database-name "$DRILL_DB" \
+        > "$REPLAY_STDOUT" 2> "$REPLAY_STDERR"
+      rc=$?
+      REPLAY_BACKEND="container:ai-edu"
+    else
+      rc=127
+      REPLAY_ERROR='"ai_edu_container_not_found"'
+    fi
   fi
-  if [[ $rc -eq 0 ]]; then
+
+  REPLAY_VALIDATED=false
+  if [[ $rc -eq 0 || $rc -eq 1 ]]; then
+    if python3 - "$REPLAY_STDOUT" "$rc" <<'PY'
+import json
+import sys
+
+try:
+    report = json.load(open(sys.argv[1], encoding="utf-8"))
+except Exception:
+    raise SystemExit(1)
+expected_ok = sys.argv[2] == "0"
+raise SystemExit(0 if report.get("mode") == "replay" and report.get("ok") is expected_ok else 1)
+PY
+    then
+      REPLAY_VALIDATED=true
+    fi
+  fi
+
+  REPLAY_EXIT_CODE="$rc"
+  if [[ "$REPLAY_VALIDATED" == "true" && $rc -eq 0 ]]; then
     REPLAY_OK="true"
-  elif [[ $rc -eq 1 ]]; then
+  elif [[ "$REPLAY_VALIDATED" == "true" && $rc -eq 1 ]]; then
+    # 只有程序正常输出可解析的 replay 报告且 ok=false，才判定为派生结果不一致。
     REPLAY_OK="false"
+  elif [[ $rc -eq 1 ]]; then
+    REPLAY_OK="skipped"
+    REPLAY_ERROR='"invalid_replay_output"'
   else
     REPLAY_OK="skipped"
+    [[ "$REPLAY_ERROR" == "null" ]] && REPLAY_ERROR="\"exit_code_${rc}\""
   fi
   set -e
 fi
@@ -119,6 +163,10 @@ cat > "$REPORT_FILE" <<EOF
   "backup_file": "${FILE}",
   "encrypted": ${ENCRYPTED},
   "measurement": {"rto_seconds": ${RTO}, "rpo_seconds": ${RPO}},
+  "measurement_definitions": {
+    "rto": "elapsed whole seconds from CREATE DATABASE through pg_restore completion; excludes checksum verification, age decryption, post-restore checks and cleanup",
+    "rpo": "elapsed whole seconds from the backup archive mtime to the drill measurement time; this is not the last committed business-event timestamp"
+  },
   "targets": {"rto_seconds": 1800, "rpo_seconds": 86400},
   "meets_target": $([[ "$RTO" -le 1800 ]] && echo true || echo false),
   "row_counts": {
@@ -128,7 +176,9 @@ cat > "$REPORT_FILE" <<EOF
   },
   "rows_match": $([[ "$source_events" == "null" || ( "$source_events" == "$dr_events" && "$source_signals" == "$dr_signals" && "$source_identities" == "$dr_identities" ) ]] && echo true || echo false),
   "replay_consistent": "${REPLAY_OK}",
-  "replay_backend": "${REPLAY_BACKEND}"
+  "replay_backend": "${REPLAY_BACKEND}",
+  "replay_exit_code": ${REPLAY_EXIT_CODE},
+  "replay_error": ${REPLAY_ERROR}
 }
 EOF
 
